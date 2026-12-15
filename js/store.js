@@ -51,7 +51,7 @@ const DEFAULTS = {
   tgToken: '',
   tgChat: '',
   anthropicKey: '',
-  ghRepo: '',
+  ghRepo: location.hostname.endsWith('github.io') ? location.hostname.split('.')[0] + '/' + (location.pathname.split('/')[1] || '') : '',
   titleStarts: null,
   topicKeys: {},
 };

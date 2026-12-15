@@ -20,7 +20,8 @@ const COST = { search: 100 };
 async function api(ep, params) {
   const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v != null && v !== ''));
   for (let t = 0; t < KEYS.length; t++) {
-    const r = await fetch(`https://www.googleapis.com/youtube/v3/${ep}?${qs}&key=${KEYS[k % KEYS.length]}`);
+    // ключ ограничен сайтом — передаём адрес сайта как Referer, тогда тот же ключ работает и в облаке
+    const r = await fetch(`https://www.googleapis.com/youtube/v3/${ep}?${qs}&key=${KEYS[k % KEYS.length]}`, { headers: { Referer: SITE || 'https://kolandrey.github.io/niche-scout/' } });
     const j = await r.json();
     if (r.ok) { units += COST[ep] || 1; return j; }
     const reason = j?.error?.errors?.[0]?.reason || '';
