@@ -34,7 +34,7 @@ function feedEntry(e) {
     h('span', {}, e.type === 'signal' ? '👁️' : '📡'), h('b', { style: { flex: 1 } }, e.title),
     h('span', { class: 'pill' + (e.src === 'cloud' ? ' ok' : '') }, e.src === 'cloud' ? 'облако' : 'браузер'), h('span', { class: 'hint' }, fmtDateTime(e.at)));
   if (e.videos?.length) body.append(videoGrid(e.videos, new Map((e.channels || []).map((c) => [c.id, c]))));
-  if (e.channels?.length && e.type !== 'signal') body.append(h('div', { class: 'list' }, e.channels.slice(0, 50).map((c) => h('div', { class: 'it' }, h('div', { class: 'grow' }, h('a', { href: ytC(c.id), target: '_blank' }, h('b', {}, c.title)), ` · ${fmt(c.subs)} подп. · ${c.videoCount} роликов`, c.ageDays != null && c.ageDays < 9000 ? ` · на теме ${fmtAge(c.ageDays)}` : '')))));
+  if (e.channels?.length && e.type !== 'signal') body.append(h('div', { class: 'list' }, e.channels.slice(0, 50).map((c) => h('div', { class: 'it' }, h('div', { class: 'grow' }, h('a', { href: ytC(c.id), target: '_blank' }, h('b', {}, c.title)), ` · ${fmt(c.subs)} подп. · ${c.videoCount} роликов`, c.ageDays != null && c.ageDays < 9000 ? ` · на теме ${fmtAge(c.ageDays)}` : '', c.why ? h('span', { class: 'pill acc', style: { marginLeft: '6px' } }, c.why) : null)))));
   if (e.resultId) body.append(h('a', { class: 'btn sm', href: '#/result/' + e.resultId, style: { marginTop: '8px' } }, 'Открыть полный результат'));
   return h('div', { class: 'card' }, head, body);
 }
