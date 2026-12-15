@@ -20,7 +20,7 @@ function detector() {
 const loadImg = (src) => new Promise((res) => { const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => res(i); i.onerror = () => res(null); i.src = src; });
 
 export function faceOf(channelId) { return mem.get(channelId) || null; }
-export const FACE_LABEL = { none: 'без лица', some: 'лицо иногда', face: 'с лицом автора', unknown: 'лица: нет кадров' };
+export const FACE_LABEL = { none: 'без лиц в кадре', some: 'лица иногда', face: 'лица в кадре', unknown: 'лица: нет кадров' };
 
 // Проверка канала по 4 роликам × 3 кадра. Результат хранится 30 дней.
 export async function checkChannel(channelId, videoIds) {
