@@ -3,6 +3,7 @@ import { h, $, fmt, fmtX, fmtDur, fmtAge, fmtDate, toast, median, sum, translate
 import { settings } from './store.js';
 import { CATEGORIES, LANGS, DURATION } from './engine.js';
 import { FIELDS, getRules, setRule, DEFAULT_RULES, ruleText, computeCats, matchSet } from './rules.js';
+import { faceOf, FACE_LABEL, checkChannels, preload } from './face.js';
 import { videoGrid, videoTable, addToLibrary, hideChannel, exportResult, toCollection, modal, ytV, ytC } from './app.js';
 
 const LN = Object.fromEntries(LANGS);
@@ -33,10 +34,12 @@ export function resultsView(result, { initialTab } = {}) {
   const st = {
     tab: initialTab && initialTab !== 'channels' ? initialTab : null, view: initialTab === 'channels' || result.kind === 'mass' ? 'channels' : 'video',
     quick: { subsMax: '', firstDaysMax: '', viralMin: '', durMin: '' }, adv: {}, plus: '', minus: '', countries: '', hideCJK: false,
-    onlyQLang: false, q: null, withCatalog: false, sort: 'rank', dir: -1, showHidden: false, advOpen: false,
+    onlyQLang: false, q: null, withCatalog: false, face: '', sort: 'rank', dir: -1, showHidden: false, advOpen: false,
   };
   const root = h('div');
   let cats;
+  let preloaded = false;
+  preload([...new Set(result.videos.map((v) => v.channelId))]).then(() => { preloaded = true; if (root.isConnected) draw(); });
 
   const hidden = () => new Set(st.showHidden ? [] : settings.get().hidden);
   // все фильтры, кроме вкладки
@@ -56,6 +59,7 @@ export function resultsView(result, { initialTab } = {}) {
       if (cc.length && c?.country && cc.includes(c.country)) return false;
       if (st.hideCJK && CJK.test(v.title)) return false;
       if (st.onlyQLang && v.qLang && guessLang(v.title) !== v.qLang) return false;
+      if (st.face) { const f = faceOf(v.channelId)?.face; if (st.face === 'none' ? f !== 'none' : !(f === 'face' || f === 'some')) return false; }
       return true;
     });
   }
@@ -113,6 +117,9 @@ export function resultsView(result, { initialTab } = {}) {
         h('label', {}, h('input', { type: 'checkbox', checked: st.onlyQLang, onchange: (e) => { st.onlyQLang = e.target.checked; draw(); } }), ' Только язык запроса'),
         h('label', {}, h('input', { type: 'checkbox', checked: st.hideCJK, onchange: (e) => { st.hideCJK = e.target.checked; draw(); } }), ' Скрыть иероглифы'),
         result.kind === 'search' && result.videos.some((v) => v.fromCatalog) ? h('label', { title: 'Кроме выдачи поиска, искать находки среди последних роликов найденных каналов (той же длины). Там часто прячутся залёты, но бывают ролики не по теме.' }, h('input', { type: 'checkbox', checked: st.withCatalog, onchange: (e) => { st.withCatalog = e.target.checked; draw(); } }), ' + каталоги найденных каналов') : null,
+        h('select', { style: { width: 'auto' }, onchange: (e) => { st.face = e.target.value; draw(); } },
+          [['', 'Лицо в кадре: все'], ['none', 'Только без лица'], ['face', 'Только с лицом автора']].map(([v, l]) => h('option', { value: v, selected: st.face === v }, l))),
+        faceButton(),
         h('button', { class: 'btn sm ghost', onclick: () => { st.advOpen = !st.advOpen; adv.style.display = st.advOpen ? '' : 'none'; } }, 'Ещё фильтры (для опытных) ▾'),
         Object.keys(st.adv).length || st.plus || st.minus || st.countries || Object.values(st.quick).some(Boolean) ? h('button', { class: 'btn sm', onclick: () => { st.adv = {}; st.plus = st.minus = st.countries = ''; st.quick = { subsMax: '', firstDaysMax: '', viralMin: '', durMin: '' }; draw(); } }, 'Сбросить фильтры') : null),
       adv));
@@ -161,7 +168,8 @@ export function resultsView(result, { initialTab } = {}) {
 
     // 6) содержимое
     const body = h('div');
-    if (!vs.length) body.append(h('div', { class: 'empty' }, 'Пока ничего не подходит. Ослабьте фильтры, измените условия категории или ищите с периодом «Любой» и глубиной «Глубоко».'));
+    if (!vs.length && st.face && baseFilterNoFace(tabVideos()).some((v) => !faceOf(v.channelId))) body.append(h('div', { class: 'empty' }, 'Фильтр по лицу работает после проверки: нажмите «Проверить лица» выше (бесплатно, квоту не тратит).'));
+    else if (!vs.length) body.append(h('div', { class: 'empty' }, 'Пока ничего не подходит. Ослабьте фильтры, измените условия категории или ищите с периодом «Любой» и глубиной «Глубоко».'));
     else if (st.view === 'video') body.append(videoGrid(vs, chanMap));
     else if (st.view === 'table') body.append(videoTable(vs, chanMap));
     else if (st.view === 'channels') body.append(channelGroups(vs, chanMap));
@@ -170,6 +178,23 @@ export function resultsView(result, { initialTab } = {}) {
     else body.append(thumbsView(vs));
     root.append(body);
   }
+
+  // проверка лиц: каналы текущей вкладки, у которых ещё нет ответа
+  function faceButton() {
+    const vs = baseFilterNoFace(tabVideos());
+    const by = new Map();
+    for (const v of vs) { if (v.isShort || faceOf(v.channelId)) continue; if (!by.has(v.channelId)) by.set(v.channelId, []); by.get(v.channelId).push(v.id); }
+    for (const [cid, ids] of by) { const c = chanMap.get(cid); (c?.recentIds || []).forEach((id) => { if (!ids.includes(id)) ids.push(id); }); }
+    if (!by.size) return h('span', { class: 'hint', title: 'Проверено по кадрам из середины роликов, без трат квоты' }, '✓ лица проверены');
+    const list = new Map([...by].slice(0, 150));
+    return h('button', { class: 'btn sm', title: 'Бесплатно, в браузере: ищем лица на кадрах из середины 4 роликов канала (обложки не смотрим). Квоту не тратит. Около 1–2 секунд на канал.', onclick: async (e) => {
+      const b = e.target; b.disabled = true;
+      try { await checkChannels(list, (i, n) => { b.textContent = `Проверяю лица: ${i} из ${n}`; }); toast('Лица проверены'); }
+      catch (err) { toast('Не удалось загрузить распознавание лиц: ' + err.message, 'err'); }
+      draw();
+    } }, `Проверить лица (${list.size} кан.)`);
+  }
+  function baseFilterNoFace(vs) { const f = st.face; st.face = ''; const r = baseFilter(vs); st.face = f; return r; }
 
   function editRule(catDef) {
     const variants = JSON.parse(JSON.stringify(getRules()[catDef.id]));
@@ -233,7 +258,7 @@ export function channelGroups(vs, chanMap) {
     g.append(h('div', { class: 'ccard' },
       h('div', { class: 'top' }, c?.thumb ? h('img', { src: c.thumb, loading: 'lazy' }) : null,
         h('div', { style: { flex: 1 } }, h('a', { href: ytC(id), target: '_blank' }, h('b', {}, c?.title || arr[0].channelTitle)), h('div', { class: 'hint' }, `${arr.length} ${plural(arr.length, 'ролик', 'ролика', 'роликов')} в выдаче`)),
-        h('span', { class: 'pill' }, (LN[lang] || lang))),
+        h('span', { class: 'pill' }, (LN[lang] || lang)), faceOf(id) ? h('span', { class: 'pill ' + (faceOf(id).face === 'none' ? 'ok' : ''), title: `Лица на ${Math.round(faceOf(id).share * 100)}% кадров из ${faceOf(id).n}` }, FACE_LABEL[faceOf(id).face]) : null),
       h('div', { class: 'thumbs3' }, arr.slice(0, 3).map((v) => h('a', { href: ytV(v.id), target: '_blank', title: v.title }, h('img', { src: v.thumb, loading: 'lazy' }), h('small', {}, v.title), h('small', { class: 'hint' }, fmt(v.views) + ' просм.')))),
       h('div', { class: 'stats' },
         h('div', {}, h('small', {}, 'Подписчики'), c?.subs != null ? fmt(c.subs) : 'скрыты'),

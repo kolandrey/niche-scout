@@ -143,21 +143,36 @@ const STOP = new Set(('the a an and or of to in on for with is are was were be b
 
 // Ключевые слова из заголовков: частые слова и пары слов
 export function keywordsFromTitles(titles, max = 8) {
-  const words = new Map(), pairs = new Map();
+  // n-граммы только из соседних слов: стоп-слово разрывает фразу (иначе «truth about roman» давало «truth roman»)
+  const grams = [new Map(), new Map(), new Map()];
   for (const t of titles) {
-    const toks = String(t).toLowerCase().replace(/[#|()\[\]{}"«»“”!?.,:;…\-–—/\\]+/g, ' ').split(/\s+/).filter((w) => w.length > 2 && !STOP.has(w) && !/^\d+$/.test(w));
+    const raw = String(t).toLowerCase().replace(/[#|()\[\]{}"«»“”!?.,:;…\-–—/\\]+/g, ' | ').split(/\s+/).filter(Boolean);
+    const toks = raw.map((w) => (w === '|' || w.length <= 2 || STOP.has(w) || /^\d+$/.test(w) ? null : w));
     const seen = new Set();
-    toks.forEach((w, i) => {
-      if (!seen.has(w)) { words.set(w, (words.get(w) || 0) + 1); seen.add(w); }
-      if (i < toks.length - 1) { const p = w + ' ' + toks[i + 1]; if (!seen.has(p)) { pairs.set(p, (pairs.get(p) || 0) + 1); seen.add(p); } }
-    });
+    for (let n = 1; n <= 3; n++) for (let i = 0; i + n <= toks.length; i++) {
+      const g = toks.slice(i, i + n);
+      if (g.some((w) => !w)) continue;
+      const k = g.join(' ');
+      if (seen.has(k)) continue;
+      seen.add(k); grams[n - 1].set(k, (grams[n - 1].get(k) || 0) + 1);
+    }
   }
-  const top = [...pairs].filter(([, c]) => c >= 2).sort((a, b) => b[1] - a[1]).slice(0, Math.ceil(max / 2)).map(([w]) => w);
-  for (const [w] of [...words].sort((a, b) => b[1] - a[1])) {
-    if (top.length >= max) break;
-    if (!top.some((p) => p.split(' ').includes(w))) top.push(w);
+  const minC = Math.max(2, Math.round(titles.length * 0.03));
+  const cand = [];
+  for (let n = 3; n >= 1; n--) for (const [k, c] of grams[n - 1]) if (c >= (n === 1 ? 2 : minC)) cand.push({ k, c, n });
+  // длинная фраза вытесняет свои части, если встречается почти так же часто
+  const out = [];
+  const score = (x) => x.c * (x.n === 1 ? 1 : x.n === 2 ? 1.6 : 2);
+  for (const x of cand.sort((a, b) => score(b) - score(a))) {
+    if (out.length >= max) break;
+    const parts = x.k.split(' ');
+    const covered = out.some((o) => { const op = o.k.split(' '); return (o.n > x.n && (' ' + o.k + ' ').includes(' ' + x.k + ' ') && o.c >= x.c * 0.6) || (o.n < x.n && parts.includes(o.k) && x.c < o.c * 0.6 && false); });
+    if (covered) continue;
+    // короткую фразу, уже вошедшую в выбранную длинную, заменяем длинной только если та частая
+    for (let i = out.length - 1; i >= 0; i--) { const o = out[i]; if (o.n < x.n && (' ' + x.k + ' ').includes(' ' + o.k + ' ') && x.c >= o.c * 0.6) out.splice(i, 1); }
+    out.push(x);
   }
-  return top;
+  return out.map((x) => x.k);
 }
 
 // Грубое определение языка заголовка по алфавиту и частым словам

@@ -46,8 +46,8 @@ export async function enrichChannels(chans, { up = 50, onProgress } = {}) {
     i++;
     onProgress?.(`Каталоги каналов: ${i} из ${chans.length}`);
     try {
-      const ids = await yt.uploads(c, up);
-      const vids = await yt.videos(ids);
+      const ids = await yt.uploads(c, up, 20);
+      const vids = await yt.videos(ids, 20);
       allVids.push(...vids);
       vids.sort((a, b) => new Date(b.publishedAt) - new Date(a.publishedAt));
       const long = vids.filter((v) => !v.isShort);
@@ -135,31 +135,39 @@ export async function runSearch(opts, onProgress = () => {}) {
 
   const vidIds = new Set();
   const hits = new Map(), rank = new Map();
-  let n = 0;
+  const got = new Map(); // уже загруженные ролики — не грузим второй раз
+  const fits = (v) => !v.live && !hidden.has(v.channelId) && v.duration >= dmin && v.duration <= dmax && (opts.type === 'shorts' ? v.isShort : opts.type === 'long' ? !v.isShort : true);
+  let n = 0, saved = 0;
   for (const s of subs) {
     let token;
     for (let p = 0; p < d.pages; p++) {
       n++;
-      onProgress(`Поиск ${n} из ${subs.length * d.pages}: «${s.q}» (${s.lang})`);
+      onProgress(`Поиск ${n} из ${subs.length * d.pages}: «${s.q}» (${s.lang})` + (saved ? ` · сэкономлено ${saved * 100} ед.` : ''));
       const q = opts.type === 'shorts' ? s.q + ' #shorts' : s.q;
       const r = await yt.search({
         q, order: opts.order || 'relevance', publishedAfter: after, lang: s.lang, region: opts.region ? REGION[s.lang] : null, pageToken: token,
         videoDuration: opts.type === 'shorts' ? 'short' : (opts.custom ? null : API_DUR[opts.duration]),
       });
+      const fresh = r.ids.filter((id) => !vidIds.has(id));
       r.ids.forEach((id) => { if (!vidIds.has(id)) rank.set(id, rank.size); vidIds.add(id); if (!hits.has(id)) hits.set(id, s); });
       token = r.next;
       if (!token) break;
+      // экономия квоты: если на странице почти нет новых подходящих роликов — дальше по этому запросу не листаем
+      if (p + 1 < d.pages && !opts.noEarlyStop) {
+        const vs = await yt.videos(fresh.filter((id) => !got.has(id)));
+        vs.forEach((v) => got.set(v.id, v));
+        const good = fresh.filter((id) => got.get(id) && fits(got.get(id))).length;
+        if (good < 8) { saved += d.pages - p - 1; n += d.pages - p - 1; break; }
+      }
     }
   }
   onProgress(`Загружаю данные ${vidIds.size} роликов`);
-  let vids = await yt.videos([...vidIds]);
-  vids = vids.filter((v) => !v.live && !hidden.has(v.channelId));
-  if (opts.type === 'shorts') vids = vids.filter((v) => v.isShort);
-  else if (opts.type === 'long') vids = vids.filter((v) => !v.isShort);
-  vids = vids.filter((v) => v.duration >= dmin && v.duration <= dmax);
+  const rest = await yt.videos([...vidIds].filter((id) => !got.has(id)));
+  rest.forEach((v) => got.set(v.id, v));
+  let vids = [...vidIds].map((id) => got.get(id)).filter(Boolean).filter(fits);
   vids.forEach((v) => { const hq = hits.get(v.id); v.q = hq?.q; v.qSrc = hq?.src; v.qLang = hq?.lang; v.rank = rank.get(v.id); });
 
-  return finishResult({ kind: 'search', title: opts.lines.join(', ').slice(0, 80), params: { ...opts, subqueries: subs }, vids, seedChannels, d, t0, onProgress, subsCount: subs.length });
+  return finishResult({ kind: 'search', title: opts.lines.join(', ').slice(0, 80), params: { ...opts, subqueries: subs, savedUnits: saved * 100 }, vids, seedChannels, d, t0, onProgress, subsCount: subs.length });
 }
 
 async function finishResult({ kind, title, params, vids, seedChannels = [], extraChannelIds = [], d, t0, onProgress, subsCount = 0, catalogVids = true }) {

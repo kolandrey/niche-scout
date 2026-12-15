@@ -1,7 +1,8 @@
 // Каркас: меню, маршруты, общие компоненты (результаты, модальные окна, библиотека).
 import { h, $, $$, fmt, fmtX, fmtAge, fmtDur, fmtDate, toast, download, toCSV, toHTMLTable, esc, uid } from './util.js';
-import { store, settings, quota } from './store.js';
+import { store, settings, quota, purgeOld } from './store.js';
 import { CATEGORIES } from './engine.js';
+import { faceOf, FACE_LABEL } from './face.js';
 import * as find from './pages-find.js';
 import * as watch from './pages-watch.js';
 import * as mine from './pages-mine.js';
@@ -26,6 +27,7 @@ function renderNav() {
   }
   const used = quota.used(), lim = quota.limit();
   side.append(h('div', { class: 'quota' }, `Квота YouTube сегодня: ${fmt(used)} из ${fmt(lim)}`, h('div', { class: 'bar' }, h('i', { style: { width: Math.min(100, (used / lim) * 100) + '%' } }))));
+  side.append(h('a', { href: 'privacy.html', class: 'hint', style: { fontSize: '11.5px', padding: '4px 12px' } }, 'Данные и конфиденциальность'));
 }
 
 export async function route() {
@@ -113,6 +115,8 @@ export function videoBadges(v, c) {
   out.push(h('span', { class: 'b' }, fmtAge(m.age ?? (Date.now() - new Date(v.publishedAt)) / 864e5)));
   if (c?.subs != null) out.push(h('span', { class: 'b' }, fmt(c.subs) + ' подп.'));
   if (c?.ageDays != null && c.ageDays < 400) out.push(h('span', { class: 'b acc' }, 'канал ' + fmtAge(c.ageDays)));
+  const f = faceOf(v.channelId);
+  if (f) out.push(h('span', { class: 'b' + (f.face === 'none' ? ' acc' : ''), title: 'По кадрам из середины роликов канала' }, FACE_LABEL[f.face]));
   if (v.fromCatalog) out.push(h('span', { class: 'b', title: 'Ролик не из выдачи поиска, а из каталога найденного канала' }, 'из каталога'));
   return out;
 }
@@ -235,3 +239,4 @@ export async function addIdea(v) {
 
 // старт — в самом конце, когда все экспорты модуля уже определены
 route();
+setTimeout(() => purgeOld().catch(() => {}), 3000);

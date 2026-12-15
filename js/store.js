@@ -80,3 +80,19 @@ export async function importAll(data, only) {
     await store.putMany(s, data[s]);
   }
 }
+
+// Правила YouTube API: данные YouTube храним не дольше 30 дней без обновления. Чистим при запуске сайта (раз в сутки).
+export async function purgeOld() {
+  if (Date.now() - (+localStorage.getItem('ns-purged') || 0) < 864e5) return;
+  const cut = Date.now() - 30 * 864e5;
+  for (const s of ['videos', 'channels']) {
+    const all = await store.all(s).catch(() => []);
+    for (const x of all) {
+      if ((x.seenAt || 0) < cut) await store.del(s, x.id).catch(() => {});
+      else if (x.snaps?.some((p) => p.t < cut)) await store.put(s, { ...x, snaps: x.snaps.filter((p) => p.t >= cut) }).catch(() => {});
+    }
+  }
+  const cache = await store.all('cache').catch(() => []);
+  for (const x of cache) if (x.t < cut) await store.del('cache', x.id).catch(() => {});
+  localStorage.setItem('ns-purged', Date.now());
+}

@@ -6,6 +6,7 @@ import { CATEGORIES, LANGS, DEPTH, estimateUnits, runSearch, runCompetitors, run
 import { runNiche, nicheUnits, langName } from './niche.js';
 import { pageHead, chipGroup, progressBox, resultsView, modal, ytV, ytC, videoGrid, channelGrid, addToLibrary } from './app.js';
 import { channelGroups } from './results.js';
+import { loadBase, matchBase } from './base.js';
 import { TITLE_STARTS, RANDOM_NICHES, DEFAULT_TOPIC_KEYS } from './data.js';
 
 const busy = { on: false };
@@ -71,7 +72,16 @@ export function searchPage(main) {
     const u = estimateUnits({ subqueries: n, depth: depth.value() });
     est.textContent = `${n} подпоисков из 100 · расход ≈ ${fmt(u)} ед. квоты (осталось ${fmt(quota.limit() - quota.used())})`;
   }
-  q.addEventListener('input', () => { upd(); if (prevSubs) { prev.innerHTML = ''; prevSubs = null; } });
+  const inBase = h('div', { class: 'hint', style: { marginTop: '6px' } });
+  let ibT;
+  const checkBase = () => { clearTimeout(ibT); ibT = setTimeout(async () => {
+    const ls = lines().filter((l) => !parseRef(l) || parseRef(l).type === 'text');
+    if (!ls.length) { inBase.innerHTML = ''; return; }
+    const { vids } = await loadBase();
+    inBase.innerHTML = '';
+    for (const l of ls.slice(0, 5)) { const n = matchBase(vids, l).length; if (n >= 5) inBase.append(h('div', {}, `💡 В базе уже ${n} роликов по «${l}» — `, h('a', { href: '#/base', onclick: () => sessionStorage.setItem('ns-baseq', l) }, 'посмотреть бесплатно, без квоты'))); }
+  }, 400); };
+  q.addEventListener('input', () => { upd(); checkBase(); if (prevSubs) { prev.innerHTML = ''; prevSubs = null; } });
   const go = async () => {
     if (!lines().length) return toast('Введите хотя бы одно слово или ссылку', 'err');
     if (!cats.size) return toast('Отметьте хотя бы одну категорию', 'err');
@@ -85,7 +95,7 @@ export function searchPage(main) {
 
   const gen = generatorBox(q, upd);
   main.append(h('div', { class: 'card' },
-    h('label', { class: 'f', style: { marginTop: 0 } }, 'Ключевые слова ниши или ссылка на ролик или канал конкурента'), q,
+    h('label', { class: 'f', style: { marginTop: 0 } }, 'Ключевые слова ниши или ссылка на ролик или канал конкурента'), q, inBase,
     h('div', { class: 'row', style: { marginTop: '8px' } },
       h('button', { class: 'btn sm', onclick: () => { q.value = RANDOM_NICHES[Math.floor(Math.random() * RANDOM_NICHES.length)]; upd(); } }, '🎲 Случайная ниша'),
       h('button', { class: 'btn sm', onclick: () => gen.toggle() }, '✨ Генератор: тема + начало названия')),
@@ -138,7 +148,7 @@ const $$in = (el) => [...el.querySelectorAll('input')];
 function showResult(box, r, tab) {
   box.innerHTML = '';
   box.append(h('div', { class: 'card' },
-    h('div', { class: 'row' }, h('h3', { style: { margin: 0, flex: 1 } }, r.title), h('span', { class: 'hint' }, `${r.videos.length} роликов · ${r.channels.length} каналов · потрачено ${fmt(r.units)} ед.`), h('a', { class: 'btn sm', href: '#/result/' + r.id }, 'Открыть отдельно')),
+    h('div', { class: 'row' }, h('h3', { style: { margin: 0, flex: 1 } }, r.title), h('span', { class: 'hint' }, `${r.videos.filter((v) => !v.fromCatalog).length} роликов в выдаче · ${r.channels.length} каналов · потрачено ${fmt(r.units)} ед.` + (r.params?.savedUnits ? ` · сэкономлено ${fmt(r.params.savedUnits)} ед.` : '')), h('a', { class: 'btn sm', href: '#/result/' + r.id }, 'Открыть отдельно')),
     h('div', { style: { height: '12px' } }), resultsView(r, { initialTab: tab })));
   box.scrollIntoView({ behavior: 'smooth' });
 }
@@ -542,7 +552,8 @@ function planAi(plan, gr) {
 // ===================== База ниш =====================
 export async function basePage(main, [sub] = []) {
   main.append(pageHead('База ниш', 'Все ролики и каналы, которые приносили ваши поиски, радары и слежка. Поиск здесь не делает запросов к YouTube и не тратит квоту.'));
-  const [vids, chans] = await Promise.all([store.all('videos'), store.all('channels')]);
+  const B = await loadBase({ fresh: true });
+  const vids = B.vids, chans = B.chans;
   const cm = new Map(chans.map((c) => [c.id, c]));
   vids.forEach((v) => { v.m = videoMetrics(v, cm.get(v.channelId)); });
   const f = {
@@ -579,7 +590,7 @@ export async function basePage(main, [sub] = []) {
   };
   const allBox = h('div');
   allBox.append(h('div', { class: 'card' }, h('div', { class: 'grid3' }, ...Object.values(f)),
-    h('div', { class: 'row', style: { marginTop: '10px' } }, h('button', { class: 'btn pri', onclick: run }, 'Найти'), h('button', { class: 'btn', onclick: () => { Object.values(f).forEach((x) => { x.value = x.tagName === 'SELECT' ? x.options[0].value : ''; }); run(); } }, 'Сбросить'), h('span', { class: 'hint' }, `В базе ${vids.length} роликов и ${chans.length} каналов`))),
+    h('div', { class: 'row', style: { marginTop: '10px' } }, h('button', { class: 'btn pri', onclick: run }, 'Найти'), h('button', { class: 'btn', onclick: () => { Object.values(f).forEach((x) => { x.value = x.tagName === 'SELECT' ? x.options[0].value : ''; }); run(); } }, 'Сбросить'), h('span', { class: 'hint' }, `В базе ${fmt(vids.length)} роликов и ${fmt(chans.length)} каналов` + (B.cloudV ? ` · из облака ${fmt(B.cloudV)} роликов (обновлено ${fmtDate(B.cloudAt)})` : ' · облачная база пока пуста — её копят облачные радары')))),
     imageSearchCard(vids, cm), out);
   const growBox = h('div', { style: { display: 'none' } });
   let growDrawn = false;

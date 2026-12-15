@@ -14,6 +14,19 @@ const cfg = await readJSON('radar/config.json', null);
 if (!cfg) { console.log('Нет radar/config.json — скачайте его на сайте (Радары → «Скачать config.json для облака»).'); process.exit(0); }
 const state = await readJSON('radar/state.json', { radars: {}, signals: {} });
 const feed = await readJSON('data/feed.json', { entries: [] });
+// Общая облачная база: всё, что радары и слежка увидели, + ежедневные замеры просмотров.
+// v: id -> [название, id канала, название канала, дата, длительность, [[время, просмотры], …], когда видели]
+// c: id -> [название, подписчики, просмотры, видео, дата создания, когда видели]
+const base = await readJSON('data/base.json', { v: {}, c: {} });
+const DAY = 864e5;
+function toBase(v) {
+  const now = Date.now();
+  const old = base.v[v.id];
+  const snaps = (old?.[5] || []).filter((x) => now - x[0] > 20 * 3600e3);
+  snaps.push([now, v.views]);
+  base.v[v.id] = [v.title, v.channelId, v.channelTitle, v.publishedAt, v.duration, snaps.slice(-30), now];
+}
+function chToBase(c) { base.c[c.id] = [c.title, c.subs, c.views, c.videoCount, c.createdAt, Date.now()]; }
 
 let units = 0, k = 0;
 const COST = { search: 100 };
@@ -44,6 +57,7 @@ async function videos(ids) {
     const j = await api('videos', { part: 'snippet,statistics,contentDetails', id: c.join(',') });
     for (const v of j.items || []) out.push({ id: v.id, title: v.snippet.title, channelId: v.snippet.channelId, channelTitle: v.snippet.channelTitle, publishedAt: v.snippet.publishedAt, views: +v.statistics.viewCount || 0, duration: dur(v.contentDetails.duration), thumb: v.snippet.thumbnails?.medium?.url, isShort: dur(v.contentDetails.duration) <= 180 });
   }
+  out.forEach(toBase);
   return out;
 }
 async function channels(ids) {
@@ -52,6 +66,7 @@ async function channels(ids) {
     const j = await api('channels', { part: 'snippet,statistics,contentDetails', id: c.join(',') });
     for (const x of j.items || []) out.push({ id: x.id, title: x.snippet.title, createdAt: x.snippet.publishedAt, subs: x.statistics.hiddenSubscriberCount ? null : +x.statistics.subscriberCount || 0, views: +x.statistics.viewCount || 0, videoCount: +x.statistics.videoCount || 0, uploads: x.contentDetails.relatedPlaylists.uploads });
   }
+  out.forEach(chToBase);
   return out;
 }
 async function uploads(uploadsId, n = 50) {
@@ -175,7 +190,30 @@ async function runSignals(g) {
 try {
   if (MODE === 'radars' || MODE === 'all') for (const r of cfg.radars || []) await runRadar(r).catch((e) => console.error(r.name, e.message));
   if (MODE === 'signals' || MODE === 'all') for (const g of cfg.signals || []) await runSignals(g).catch((e) => console.error(g.name, e.message));
+  // раз в сутки обновляем просмотры роликов базы, которые видели за последние 30 дней (1 ед. на 50 роликов)
+  if ((MODE === 'radars' || MODE === 'all') && Date.now() - (base.refreshedAt || 0) > 20 * 3600e3) {
+    const ids = Object.entries(base.v).filter(([, x]) => Date.now() - x[6] <= 30 * DAY).sort((a, b) => b[1][6] - a[1][6]).slice(0, 5000).map(([id]) => id);
+    const before = units;
+    const seen = ids.map((id) => base.v[id][6]);
+    await videos(ids).catch((e) => console.error('Обновление базы:', e.message));
+    ids.forEach((id, i) => { if (base.v[id]) base.v[id][6] = seen[i]; }); // «когда видели» не трогаем при обновлении
+    const cids = [...new Set(ids.map((id) => base.v[id]?.[1]).filter(Boolean))];
+    await channels(cids).catch(() => {});
+    base.refreshedAt = Date.now();
+    console.log(`База: обновлено ${ids.length} роликов за ${units - before} ед.`);
+  }
 } finally {
+  // база: не больше 12 000 роликов и 4 000 каналов, выкидываем давно не встречавшиеся
+  // правила YouTube API: без обновления данные не храним дольше 30 дней
+  const cut = Date.now() - 30 * DAY;
+  for (const [id, x] of Object.entries(base.v)) { x[5] = (x[5] || []).filter((p) => p[0] >= cut); if (!x[5].length) delete base.v[id]; }
+  for (const [id, x] of Object.entries(base.c)) if (x[5] < cut) delete base.c[id];
+  const vk = Object.entries(base.v).sort((a, b) => b[1][6] - a[1][6]).slice(0, 12000);
+  base.v = Object.fromEntries(vk);
+  base.c = Object.fromEntries(Object.entries(base.c).sort((a, b) => b[1][5] - a[1][5]).slice(0, 4000));
+  base.updatedAt = Date.now();
+  await mkdir('data', { recursive: true });
+  await writeFile('data/base.json', JSON.stringify(base));
   feed.entries = feed.entries.slice(0, 200);
   feed.updatedAt = Date.now();
   await mkdir('data', { recursive: true });
