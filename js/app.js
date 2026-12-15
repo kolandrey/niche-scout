@@ -189,6 +189,7 @@ export function resultsView(result, { initialTab } = {}) {
 export function videoBadges(v, c) {
   const m = v.m || {};
   const out = [];
+  if (m.gain != null) out.push(h('span', { class: 'b hot', title: 'Прирост просмотров по замерам' }, `+${fmt(m.gain)} за ${Math.max(1, Math.round(m.gainDays))} дн.`));
   if (m.outlier != null) out.push(h('span', { class: 'b ' + (m.outlier >= 10 ? 'hot' : m.outlier >= 3 ? 'warm' : ''), title: 'Залёт: во сколько раз больше обычного ролика канала' }, 'залёт ' + fmtX(m.outlier)));
   if (m.viral != null) out.push(h('span', { class: 'b ' + (m.viral >= 10 ? 'hot' : m.viral >= 3 ? 'warm' : ''), title: 'Виральность: просмотры ÷ подписчики' }, 'вир. ' + fmtX(m.viral)));
   if (m.perDay != null) out.push(h('span', { class: 'b', title: m.measured ? 'Измерено по снимкам' : 'Среднее за жизнь ролика' }, fmt(m.perDay) + '/день' + (m.measured ? ' ✓' : '')));

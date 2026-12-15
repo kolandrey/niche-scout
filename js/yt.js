@@ -141,9 +141,10 @@ export async function saveToBase(vids, chans) {
   const oldV = new Map((await Promise.all(vids.map((v) => store.get('videos', v.id).catch(() => null)))).filter(Boolean).map((v) => [v.id, v]));
   const recs = vids.map((v) => {
     const prev = oldV.get(v.id);
-    const snaps = (prev?.snaps || []).filter((s) => now - s.t > 3600e3 || false);
+    // не чаще одного замера на 6 часов: свежий заменяет замеры последних 6 часов, старые остаются
+    const snaps = (prev?.snaps || []).filter((s) => now - s.t > 6 * 3600e3);
     snaps.push({ t: now, v: v.views });
-    return { ...prev, ...v, snaps: snaps.slice(-30), seenAt: now };
+    return { ...prev, ...v, snaps: snaps.slice(-60), seenAt: now };
   });
   await store.putMany('videos', recs);
   if (chans?.length) await store.putMany('channels', chans.map((c) => ({ ...c, seenAt: now })));
@@ -158,4 +159,17 @@ export function velocity(v) {
     if (days >= 0.5) return { perDay: (b.v - a.v) / days, measured: true };
   }
   return { perDay: v.views / Math.max(1, daysSince(v.publishedAt)), measured: false };
+}
+
+// Прирост за последние 7 дней по замерам (null — замеров мало или они устарели)
+export function weekGain(v) {
+  const s = (v.snaps || []).slice().sort((a, b) => a.t - b.t);
+  if (s.length < 2) return null;
+  const last = s[s.length - 1];
+  if (Date.now() - last.t > 3 * 864e5) return null;
+  const cut = last.t - 7 * 864e5;
+  const first = s.filter((x) => x.t <= cut).pop() || s[0];
+  const days = (last.t - first.t) / 864e5;
+  if (days < 0.9) return null;
+  return { gain: last.v - first.v, days, perDay: (last.v - first.v) / days, pct: first.v ? (last.v - first.v) / first.v : null };
 }

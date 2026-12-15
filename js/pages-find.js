@@ -1,5 +1,5 @@
 // Раздел «Найти нишу»: поиск ниш, конкуренты, массовый анализ, анализ ниши, ключевые слова, контент-план, база.
-import { guessLang, h, $, fmt, fmtX, fmtDur, fmtAge, fmtDate, toast, ytSuggest, translate, keywordsFromTitles, median, daysSince, uid, sum, parseRef } from './util.js';
+import { chunk, guessLang, h, $, fmt, fmtX, fmtDur, fmtAge, fmtDate, toast, ytSuggest, translate, keywordsFromTitles, median, daysSince, uid, sum, parseRef } from './util.js';
 import { store, settings, quota } from './store.js';
 import * as yt from './yt.js';
 import { CATEGORIES, LANGS, DEPTH, estimateUnits, runSearch, runCompetitors, runMass, videoMetrics, categorize } from './engine.js';
@@ -145,19 +145,22 @@ export async function nichePage(main, [id]) {
   const more = h('textarea', { placeholder: 'Ещё каналы этой ниши — по одному на строку (необязательно, но точнее)', style: { minHeight: '60px' } });
   const langs = chipGroup(LANGS.slice(0, 13), ['ru', 'en', 'es', 'pt', 'fr', 'de'], { onChange: () => upd() });
   const kw = chipGroup([['2', '2 темы'], ['3', '3 темы'], ['4', '4 темы']], '3', { multi: false, onChange: () => upd() });
+  const NDEPTH = { normal: { pages: 2, chans: 50 }, deep: { pages: 3, chans: 150 } };
+  const depth = chipGroup([['normal', 'Обычно — до 50 каналов на язык'], ['deep', 'Глубоко — до 150 каналов на язык']], 'normal', { multi: false, onChange: () => upd() });
   const est = h('span', { class: 'hint' });
-  const upd = () => { est.textContent = `≈ ${fmt(nicheUnits(langs.value(), +kw.value()))} ед. квоты (осталось ${fmt(quota.limit() - quota.used())})`; };
+  const upd = () => { const d = NDEPTH[depth.value()]; const u = nicheUnits(langs.value(), +kw.value(), d.pages, d.chans); const left = quota.limit() - quota.used(); est.textContent = `≈ ${fmt(u)} ед. квоты (осталось ${fmt(left)})` + (u > left ? ' — не хватит, уберите языки или темы' : ''); };
   const out = h('div');
   main.append(h('div', { class: 'card' },
     h('label', { class: 'f', style: { marginTop: 0 } }, 'Канал из ниши'), ch,
     h('label', { class: 'f' }, 'Ещё каналы этой ниши'), more,
     h('label', { class: 'f' }, 'Языки'), langs,
     h('label', { class: 'f' }, 'Сколько тем брать из названий'), kw,
-    h('p', { class: 'hint' }, 'По каждому языку переводим темы, ищем ролики, отбираем каналы на этом языке и проверяем их каталоги. Один язык ≈ 700 ед. квоты; 5–6 языков почти съедают дневной лимит одного ключа.'),
+    h('label', { class: 'f' }, 'Глубина'), depth,
+    h('p', { class: 'hint' }, 'По каждому языку переводим темы, ищем ролики, отбираем каналы на этом языке и проверяем их каталоги. Обычно ≈ 700 ед. на язык, глубоко ≈ 1 200 ед. на язык: глубокий анализ на 5–6 языков требует 1–2 дополнительных ключей или делается за два дня.'),
     h('div', { class: 'row' }, h('button', { class: 'btn pri', onclick: async () => {
       const inputs = [ch.value, ...more.value.split('\n')].map((x) => x.trim()).filter(Boolean);
       if (!inputs.length) return toast('Дайте ссылку на канал', 'err');
-      const r = await guarded(out, (p) => runNiche({ inputs, langs: langs.value(), kwCount: +kw.value() }, p));
+      const r = await guarded(out, (p) => runNiche({ inputs, langs: langs.value(), kwCount: +kw.value(), pages: NDEPTH[depth.value()].pages, chansPerLang: NDEPTH[depth.value()].chans, depth: depth.value() }, p));
       if (r) { out.innerHTML = ''; out.append(nicheResult(r)); }
     } }, 'Начать анализ'), est)), out);
   upd();
@@ -178,11 +181,18 @@ export function nicheResult(r) {
   }
   root.append(h('div', { class: 'card' }, h('h3', {}, 'Языки'),
     h('div', { class: 'tscroll' }, h('table', { class: 't' }, h('thead', {}, h('tr', {}, ['Язык', 'Вердикт', 'Оценка', 'Каналов в теме', 'Новички за 3 мес.', 'Медиана ролика', 'Хиты от 100 тыс.', 'Роликов за 30 дн.', 'Обычная длина'].map((x) => h('th', {}, x)))), tb))));
+  const usable = r.verdicts.filter((v) => r.perLang[v.lang].channels > 0);
+  if (usable.length) {
+    const pickL = chipGroup(usable.map((v) => [v.lang, `${langName(v.lang)} · ${v.verdict}`]), usable.slice(0, 3).map((v) => v.lang));
+    root.append(h('div', { class: 'card' }, h('h3', {}, 'Контент-план сразу на несколько языков'),
+      h('p', { class: 'hint' }, 'Отметьте языки (лучше 3–4) — план составим сразу на все: на каждом языке — по роликам каналов этой ниши на этом языке, без соседних тем. ≈ 3 ед. квоты на канал.'),
+      pickL, h('button', { class: 'btn pri', style: { marginTop: '10px' }, onclick: () => { if (pickL.value().length) makePlanFrom(r, pickL.value()); } }, 'Составить план на выбранные языки')));
+  }
   for (const v of r.verdicts) {
     const s = r.perLang[v.lang];
     root.append(h('div', { class: 'card' },
       h('div', { class: 'row' }, h('h3', { style: { margin: 0, flex: 1 } }, `Цифры: ${langName(v.lang)}`), h('span', { class: 'pill ' + (VCLS[v.verdict] || '') }, v.verdict), h('span', { class: 'score' }, v.score ?? '—'),
-        h('button', { class: 'btn sm', onclick: () => makePlanFrom(r, v.lang) }, 'Составить контент-план')),
+        h('button', { class: 'btn sm', onclick: () => makePlanFrom(r, [v.lang]) }, 'Составить контент-план')),
       h('p', { class: 'hint' }, 'Запросы: ' + s.queries.join(' · ')),
       h('div', { class: 'kpis' }, [['Каналов в теме', s.channels], ['Новичков за 3 мес.', s.newcomers], ['Растут', s.growing], ['Роликов на тему', s.videos], ['Просмотров всего', fmt(s.totalViews)], ['Медиана ролика', fmt(s.median)], ['Хиты от 100 тыс.', s.hits], ['Роликов за 30 дней', s.last30], ['Обычная длина', s.typicalDur ? fmtDur(Math.round(s.typicalDur)) : '—'], ['Доля Shorts', Math.round(s.shortsShare * 100) + '%']].map(([k, x]) => h('div', { class: 'kpi' }, h('small', {}, k), h('b', {}, x)))),
       s.examples.length ? h('div', {}, h('h4', {}, 'Примеры каналов'), h('div', { class: 'list' }, s.examples.map((c) => h('div', { class: 'it' }, h('div', { class: 'grow' }, h('a', { href: ytC(c.id), target: '_blank' }, h('b', {}, c.title)), ' · ', fmt(c.subs), ' подп.', c.best ? h('div', { class: 'hint' }, h('a', { href: ytV(c.best.id), target: '_blank' }, c.best.title), ' — лучший ролик: ', fmt(c.best.views)) : null))))) : null,
@@ -222,11 +232,15 @@ export async function askClaude(prompt, maxTokens = 1200) {
   return j.content.map((c) => c.text || '').join('');
 }
 
-async function makePlanFrom(r, lang) {
-  const s = r.perLang[lang];
-  const ids = [...s.growingList.map((c) => c.id), ...s.examples.map((c) => c.id)].slice(0, 10);
-  const plan = { id: uid(), name: `${r.keywords[0]} — ${langName(lang)}`, lang, competitors: ids.map((id) => ytC(id)), myChannel: settings.get().myChannel, createdAt: Date.now() };
+async function makePlanFrom(r, langs) {
+  const groups = langs.map((lang) => {
+    const s = r.perLang[lang];
+    const ids = [...new Set([...s.growingList.map((c) => c.id), ...s.examples.map((c) => c.id)])].slice(0, 10);
+    return { lang, competitors: ids.map((id) => ytC(id)), topic: s.queries };
+  });
+  const plan = { id: uid(), name: `${r.keywords[0]} — ${langs.map((l) => langName(l)).join(', ')}`, groups, myChannel: settings.get().myChannel, days: '90', createdAt: Date.now() };
   await store.put('plans', plan);
+  sessionStorage.setItem('ns-autobuild', plan.id);
   location.hash = '#/content-plan/' + plan.id;
 }
 
@@ -308,104 +322,154 @@ function rateView(x) {
 }
 
 // ===================== Контент-план =====================
+// План = одна или несколько групп «язык + конкуренты». Старые планы (без групп) читаются как одна группа.
+const groupsOf = (plan) => plan.groups || [{ lang: plan.lang || '', competitors: plan.competitors || [], topic: null }];
+
 export async function planPage(main, [id]) {
   main.append(pageHead('Контент-план', 'Что снять, как назвать и что показать на обложке — по роликам, которые сейчас залетают у ваших конкурентов.'));
   const plans = (await store.all('plans')).sort((a, b) => b.createdAt - a.createdAt);
   const name = h('input', { placeholder: 'Название папки, например: Рим — EN' });
   main.append(h('div', { class: 'card' }, h('h3', {}, 'Папки планов'),
     plans.length ? h('div', { class: 'chips', style: { marginBottom: '10px' } }, plans.map((p) => h('a', { class: 'chip' + (p.id === id ? ' on' : ''), href: '#/content-plan/' + p.id }, p.name))) : h('p', { class: 'hint' }, 'Папок пока нет. Создайте или нажмите «Составить контент-план» в анализе ниши.'),
-    h('div', { class: 'row' }, h('div', { style: { flex: 1 } }, name), h('button', { class: 'btn', onclick: async () => { const p = { id: uid(), name: name.value.trim() || 'План', competitors: [], myChannel: settings.get().myChannel, createdAt: Date.now() }; await store.put('plans', p); location.hash = '#/content-plan/' + p.id; } }, 'Создать папку'))));
+    h('div', { class: 'row' }, h('div', { style: { flex: 1 } }, name), h('button', { class: 'btn', onclick: async () => { const p = { id: uid(), name: name.value.trim() || 'План', groups: [{ lang: '', competitors: [] }], myChannel: settings.get().myChannel, createdAt: Date.now() }; await store.put('plans', p); location.hash = '#/content-plan/' + p.id; } }, 'Создать папку'))));
   const plan = plans.find((p) => p.id === id);
   if (!plan) return;
-  const comp = h('textarea', { placeholder: 'Каналы конкурентов — по одному на строку (ссылка, @имя, UC…)' });
-  comp.value = plan.competitors.join('\n');
+  plan.groups = groupsOf(plan);
+  const multi = plan.groups.length > 1;
+  const editors = plan.groups.map((g) => {
+    const ta = h('textarea', { placeholder: 'Каналы конкурентов — по одному на строку (ссылка, @имя, UC…)' });
+    ta.value = g.competitors.join('\n');
+    const lang = h('select', { style: { width: '220px' } }, h('option', { value: '' }, 'язык: как у роликов'), LANGS.map(([v, l]) => h('option', { value: v, selected: g.lang === v }, l)));
+    return { g, ta, lang };
+  });
   const my = h('input', { value: plan.myChannel || '', placeholder: 'Ваш канал (необязательно) — чтобы не предлагать уже снятые темы' });
   const days = chipGroup([['30', '30 дней'], ['90', '90 дней'], ['180', '180 дней'], ['365', 'Год']], plan.days || '90', { multi: false });
   const out = h('div');
+  const build = async () => {
+    editors.forEach((e) => { e.g.competitors = e.ta.value.split('\n').map((x) => x.trim()).filter(Boolean); e.g.lang = e.lang.value; });
+    plan.myChannel = my.value.trim(); plan.days = days.value();
+    delete plan.competitors; delete plan.lang;
+    await store.put('plans', plan);
+    const r = await guarded(out, (p) => buildPlan(plan, p));
+    if (r) { plan.result = r; plan.aiText = {}; await store.put('plans', plan); out.innerHTML = ''; out.append(planView(plan)); }
+  };
   main.append(h('div', { class: 'card' }, h('div', { class: 'row' }, h('h3', { style: { margin: 0, flex: 1 } }, plan.name), h('button', { class: 'btn sm danger', onclick: async () => { if (confirm('Удалить папку плана?')) { await store.del('plans', plan.id); location.hash = '#/content-plan'; } } }, 'Удалить папку')),
-    h('label', { class: 'f' }, 'Конкуренты'), comp, h('label', { class: 'f' }, 'Мой канал'), my, h('label', { class: 'f' }, 'Смотреть ролики за'), days,
-    h('div', { class: 'row', style: { marginTop: '12px' } }, h('button', { class: 'btn pri', onclick: async () => {
-      plan.competitors = comp.value.split('\n').map((x) => x.trim()).filter(Boolean); plan.myChannel = my.value.trim(); plan.days = days.value();
-      await store.put('plans', plan);
-      const r = await guarded(out, (p) => buildPlan(plan, p));
-      if (r) { plan.result = r; await store.put('plans', plan); out.innerHTML = ''; out.append(planView(plan)); }
-    } }, 'Составить план'), h('span', { class: 'hint' }, '≈ 3 ед. квоты на канал — почти бесплатно'))), out);
-  if (plan.result) out.append(planView(plan));
+    ...editors.map((e) => h('div', {}, h('div', { class: 'row', style: { marginTop: '12px' } }, h('label', { class: 'f', style: { margin: 0, flex: 1 } }, multi ? 'Конкуренты: ' + (e.g.lang ? langName(e.g.lang) : 'без языка') : 'Конкуренты'), e.lang), h('div', { style: { height: '6px' } }), e.ta,
+      e.g.topic?.length ? h('p', { class: 'hint' }, 'Тема ниши: ' + e.g.topic.join(' · ') + ' — идеи вне темы отсеиваем') : null)),
+    h('label', { class: 'f' }, 'Мой канал'), my, h('label', { class: 'f' }, 'Смотреть ролики за'), days,
+    h('div', { class: 'row', style: { marginTop: '12px' } }, h('button', { class: 'btn pri', onclick: build }, multi ? `Составить план на ${plan.groups.length} языка` : 'Составить план'), h('span', { class: 'hint' }, '≈ 3 ед. квоты на канал — почти бесплатно'))), out);
+  if (sessionStorage.getItem('ns-autobuild') === plan.id) { sessionStorage.removeItem('ns-autobuild'); build(); }
+  else if (plan.result) out.append(planView(plan));
 }
 
 async function buildPlan(plan, onProgress) {
+  let mine = [];
+  if (plan.myChannel) { onProgress('Мой канал'); const r = await yt.resolve(plan.myChannel).catch(() => null); if (r?.channel) mine = await yt.videos(await yt.uploads(r.channel, 50)); }
+  const myWords = new Set(keywordsFromTitles(mine.map((v) => v.title), 40));
+  const groups = [];
+  for (const g of groupsOf(plan)) {
+    if (!g.competitors.length) continue;
+    const tag = g.lang ? langName(g.lang) + ': ' : '';
+    groups.push({ lang: g.lang, ...(await buildGroup(g, +plan.days, myWords, (m) => onProgress(tag + m))) });
+  }
+  if (!groups.length) throw new Error('Добавьте хотя бы один канал конкурента');
+  return { at: Date.now(), groups };
+}
+
+async function buildGroup(g, days, myWords, onProgress) {
   const chans = [];
-  for (const raw of plan.competitors.slice(0, 30)) {
-    onProgress('Канал ' + raw);
+  for (const raw of g.competitors.slice(0, 30)) {
+    onProgress('канал ' + raw);
     const r = await yt.resolve(raw).catch(() => null);
     if (r?.channel) chans.push(r.channel);
   }
-  if (!chans.length) throw new Error('Не нашёл ни одного канала конкурента');
+  if (!chans.length) return { channels: [], ideas: [], keywords: [], starts: [], patterns: {}, cadence: 0, empty: true };
   const all = [];
   for (const c of chans) {
-    onProgress('Ролики: ' + c.title);
+    onProgress('ролики ' + c.title);
     const vids = await yt.videos(await yt.uploads(c, 50));
     const base = vids.filter((v) => !v.isShort);
-    const med = median((base.length >= 3 ? base : vids).map((v) => v.views)) || 1;
-    c.medianViews = med;
+    c.medianViews = median((base.length >= 3 ? base : vids).map((v) => v.views)) || 1;
     vids.forEach((v) => { v.m = videoMetrics(v, c); });
     all.push(...vids);
   }
-  let mine = [];
-  if (plan.myChannel) { const r = await yt.resolve(plan.myChannel).catch(() => null); if (r?.channel) mine = await yt.videos(await yt.uploads(r.channel, 50)); }
-  const myWords = new Set(keywordsFromTitles(mine.map((v) => v.title), 40));
-  const recent = all.filter((v) => daysSince(v.publishedAt) <= +plan.days);
-  const hits = recent.filter((v) => (v.m.outlier || 0) >= 1.5).sort((a, b) => b.m.outlier - a.m.outlier);
+  const recent = all.filter((v) => daysSince(v.publishedAt) <= days);
+  let hits = recent.filter((v) => (v.m.outlier || 0) >= 1.5).sort((a, b) => b.m.outlier - a.m.outlier);
+  // «без соседних тем»: оставляем ролики, где есть слово темы ниши (если таких хватает)
+  let topicFiltered = false;
+  if (g.topic?.length) {
+    const stems = [...new Set(g.topic.flatMap((q) => q.toLowerCase().split(/[\s,.:;!?«»"()]+/)).filter((w) => w.length > 3))].map((w) => w.slice(0, Math.max(4, w.length - 2)));
+    const onTopic = hits.filter((v) => { const t = v.title.toLowerCase(); return stems.some((st) => t.includes(st)); });
+    if (onTopic.length >= 5) { hits = onTopic; topicFiltered = true; }
+  }
   const ideas = hits.filter((v) => !keywordsFromTitles([v.title], 3).some((k) => myWords.has(k))).slice(0, 40);
-  // приёмы в названиях
   const starts = new Map();
   hits.forEach((v) => { const w = v.title.toLowerCase().split(/\s+/).slice(0, 3).join(' '); starts.set(w, (starts.get(w) || 0) + 1); });
-  const patterns = {
-    question: share(hits, (t) => /\?/.test(t)), numbers: share(hits, (t) => /\d/.test(t)), caps: share(hits, (t) => /\b[A-ZА-ЯЁ]{4,}\b/.test(t)),
-    colon: share(hits, (t) => /[:|—-]/.test(t)), avgLen: Math.round(median(hits.map((v) => v.title.length)) || 0),
-  };
-  const durHits = median(hits.filter((v) => !v.isShort).map((v) => v.duration));
-  const durAll = median(recent.filter((v) => !v.isShort).map((v) => v.duration));
   return {
-    at: Date.now(), channels: chans.map((c) => ({ id: c.id, title: c.title, subs: c.subs, median: c.medianViews })),
-    ideas: ideas.map(({ snaps, ...v }) => v), keywords: keywordsFromTitles(hits.map((v) => v.title), 15),
-    starts: [...starts].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).slice(0, 10), patterns, durHits, durAll,
-    cadence: recent.length / Math.max(1, chans.length) / (+plan.days / 7),
+    channels: chans.map((c) => ({ id: c.id, title: c.title, subs: c.subs, median: c.medianViews })),
+    ideas: ideas.map(({ snaps, ...v }) => v), keywords: keywordsFromTitles(hits.map((v) => v.title), 15), topicFiltered,
+    starts: [...starts].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).slice(0, 10),
+    patterns: {
+      question: share(hits, (t) => /\?/.test(t)), numbers: share(hits, (t) => /\d/.test(t)), caps: share(hits, (t) => /\b[A-ZА-ЯЁ]{4,}\b/.test(t)),
+      colon: share(hits, (t) => /[:|—-]/.test(t)), avgLen: Math.round(median(hits.map((v) => v.title.length)) || 0),
+    },
+    durHits: median(hits.filter((v) => !v.isShort).map((v) => v.duration)),
+    durAll: median(recent.filter((v) => !v.isShort).map((v) => v.duration)),
+    cadence: recent.length / Math.max(1, chans.length) / (days / 7),
   };
 }
 const share = (vs, f) => (vs.length ? Math.round((vs.filter((v) => f(v.title)).length / vs.length) * 100) : 0);
 
 function planView(plan) {
-  const r = plan.result;
+  const res = plan.result.groups ? plan.result : { groups: [{ lang: plan.lang || '', ...plan.result }] };
+  if (typeof plan.aiText === 'string') plan.aiText = { [res.groups[0].lang || '']: plan.aiText };
+  plan.aiText = plan.aiText || {};
   const root = h('div');
-  root.append(h('div', { class: 'card' }, h('h3', {}, 'Что работает у конкурентов'),
-    h('div', { class: 'kpis' }, [['Залетевших роликов', r.ideas.length], ['Длина у залётов', r.durHits ? fmtDur(Math.round(r.durHits)) : '—'], ['Длина у всех', r.durAll ? fmtDur(Math.round(r.durAll)) : '—'], ['Роликов в неделю на канал', r.cadence.toFixed(1)], ['Вопрос в названии', r.patterns.question + '%'], ['Цифры в названии', r.patterns.numbers + '%'], ['КАПС-слово', r.patterns.caps + '%'], ['Двоеточие/тире', r.patterns.colon + '%'], ['Длина названия', r.patterns.avgLen + ' симв.']].map(([k, x]) => h('div', { class: 'kpi' }, h('small', {}, k), h('b', {}, x)))),
-    h('p', {}, h('b', {}, 'Слова залётов: '), r.keywords.join(', ')),
-    r.starts.length ? h('p', {}, h('b', {}, 'Повторяющиеся начала названий: '), r.starts.map(([w, n]) => `«${w}…» ×${n}`).join(', ')) : null,
-    h('p', { class: 'hint' }, 'Ниже — темы, которые залетели (×1,5 и больше к обычному ролику канала) и которых ещё нет у вас. Сделайте свою версию: тема та же, подача и название — свои. Обложку смотрите как образец композиции, не копируйте.'),
-    planAi(plan)));
-  root.append(h('div', { class: 'card' }, h('h3', {}, 'Идеи для роликов'), r.ideas.length ? videoGrid(r.ideas, new Map(r.channels.map((c) => [c.id, { ...c, medianViews: c.median }]))) : h('div', { class: 'empty' }, 'За этот период у конкурентов нет залётов — возьмите период длиннее.')));
+  const multi = res.groups.length > 1;
+  const body = h('div');
+  const drawGroup = (gr) => {
+    body.innerHTML = '';
+    if (gr.empty) { body.append(h('div', { class: 'card empty' }, 'Не нашёл каналов конкурентов для этого языка.')); return; }
+    const p = gr.patterns;
+    body.append(h('div', { class: 'card' }, h('h3', {}, 'Что работает у конкурентов' + (gr.lang ? ' — ' + langName(gr.lang) : '')),
+      h('div', { class: 'kpis' }, [['Залетевших роликов', gr.ideas.length], ['Длина у залётов', gr.durHits ? fmtDur(Math.round(gr.durHits)) : '—'], ['Длина у всех', gr.durAll ? fmtDur(Math.round(gr.durAll)) : '—'], ['Роликов в неделю на канал', gr.cadence.toFixed(1)], ['Вопрос в названии', p.question + '%'], ['Цифры в названии', p.numbers + '%'], ['КАПС-слово', p.caps + '%'], ['Двоеточие/тире', p.colon + '%'], ['Длина названия', p.avgLen + ' симв.']].map(([k, x]) => h('div', { class: 'kpi' }, h('small', {}, k), h('b', {}, x)))),
+      h('p', {}, h('b', {}, 'Слова залётов: '), gr.keywords.join(', ')),
+      gr.starts.length ? h('p', {}, h('b', {}, 'Повторяющиеся начала названий: '), gr.starts.map(([w, n]) => `«${w}…» ×${n}`).join(', ')) : null,
+      h('p', { class: 'hint' }, 'Ниже — темы, которые залетели (×1,5 и больше к обычному ролику канала) и которых ещё нет у вас' + (gr.topicFiltered ? ', только по теме ниши' : '') + '. Сделайте свою версию: тема та же, подача и название — свои. Обложку смотрите как образец композиции, не копируйте.'),
+      planAi(plan, gr)));
+    body.append(h('div', { class: 'card' }, h('h3', {}, 'Идеи для роликов'), gr.ideas.length ? videoGrid(gr.ideas, new Map(gr.channels.map((c) => [c.id, { ...c, medianViews: c.median }]))) : h('div', { class: 'empty' }, 'За этот период у конкурентов нет залётов — возьмите период длиннее.')));
+  };
+  if (multi) {
+    const tabs = h('div', { class: 'tabs' });
+    const btns = res.groups.map((gr, i) => h('button', { class: i ? '' : 'on', onclick: () => { btns.forEach((b) => { b.className = ''; }); btns[i].className = 'on'; drawGroup(gr); } }, (gr.lang ? langName(gr.lang) : 'Без языка'), h('span', { class: 'n' }, gr.ideas.length)));
+    tabs.append(...btns);
+    root.append(tabs);
+  }
+  root.append(body);
+  drawGroup(res.groups[0]);
   return root;
 }
 
-function planAi(plan) {
+function planAi(plan, gr) {
+  const key = gr.lang || '';
   const box = h('div');
-  if (plan.aiText) { box.append(h('h4', {}, 'План от ИИ'), h('div', { style: { whiteSpace: 'pre-wrap' } }, plan.aiText)); return box; }
-  if (!settings.get().anthropicKey) { box.append(h('p', { class: 'hint' }, 'Готовые названия и описания обложек от ИИ — после добавления ключа Claude API в «Настройках» (платно, ≈ 2–5 центов за план).')); return box; }
+  const show = () => { box.innerHTML = ''; box.append(h('h4', {}, 'План от ИИ'), h('div', { style: { whiteSpace: 'pre-wrap' } }, plan.aiText[key])); };
+  if (plan.aiText[key]) { show(); return box; }
+  if (!settings.get().anthropicKey) { box.append(h('p', { class: 'hint' }, 'Готовые названия и описания обложек от ИИ — после добавления ключа Claude API в «Настройках» (платно, ≈ 2–5 центов за план на один язык).')); return box; }
   box.append(h('button', { class: 'btn sm', onclick: async (e) => {
     e.target.disabled = true; e.target.textContent = 'ИИ пишет…';
     try {
-      const list = plan.result.ideas.slice(0, 25).map((v) => `${v.title} — ${fmt(v.views)} просм., залёт ×${v.m.outlier.toFixed(1)}`).join('\n');
-      plan.aiText = await askClaude(`Ты сценарист YouTube. Язык канала: ${plan.lang ? langName(plan.lang) : 'как у роликов'}. Вот ролики конкурентов, которые залетели:\n${list}\n\nСоставь контент-план на 10 роликов: для каждого — тема (своя, не копия), 2 варианта названия на языке канала, что показать на обложке (кратко), почему должно сработать (1 строка). По-русски, кроме названий.`, 2500);
+      const list = gr.ideas.slice(0, 25).map((v) => `${v.title} — ${fmt(v.views)} просм., залёт ×${v.m.outlier.toFixed(1)}`).join('\n');
+      plan.aiText[key] = await askClaude(`Ты сценарист YouTube. Язык канала: ${gr.lang ? langName(gr.lang) : 'как у роликов'}. Вот ролики конкурентов, которые залетели:\n${list}\n\nСоставь контент-план на 10 роликов: для каждого — тема (своя, не копия), 2 варианта названия на языке канала, что показать на обложке (кратко), почему должно сработать (1 строка). По-русски, кроме названий.`, 2500);
       await store.put('plans', plan);
-      box.innerHTML = ''; box.append(h('h4', {}, 'План от ИИ'), h('div', { style: { whiteSpace: 'pre-wrap' } }, plan.aiText));
+      show();
     } catch (err) { toast(err.message, 'err'); e.target.disabled = false; e.target.textContent = 'План от ИИ (платно)'; }
-  } }, 'План от ИИ (платно, ≈ 3 цента)'));
+  } }, 'План от ИИ на этот язык (платно, ≈ 3 цента)'));
   return box;
 }
 
 // ===================== База ниш =====================
-export async function basePage(main) {
+export async function basePage(main, [sub] = []) {
   main.append(pageHead('База ниш', 'Все ролики и каналы, которые приносили ваши поиски, радары и слежка. Поиск здесь не делает запросов к YouTube и не тратит квоту.'));
   const [vids, chans] = await Promise.all([store.all('videos'), store.all('channels')]);
   const cm = new Map(chans.map((c) => [c.id, c]));
@@ -437,12 +501,77 @@ export async function basePage(main) {
     out.innerHTML = '';
     out.append(h('p', { class: 'hint' }, `Найдено ${vs.length} из ${vids.length} роликов в базе.`), vs.length ? videoGrid(vs, cm) : h('div', { class: 'empty' }, 'Ничего. База пополняется с каждым поиском.'));
   };
-  main.append(h('div', { class: 'card' }, h('div', { class: 'grid3' }, ...Object.values(f)),
-    h('div', { class: 'row', style: { marginTop: '10px' } }, h('button', { class: 'btn pri', onclick: run }, 'Найти'), h('button', { class: 'btn', onclick: () => { Object.values(f).forEach((x) => { x.value = x.tagName === 'SELECT' ? x.options[0].value : ''; }); run(); } }, 'Сбросить'), h('span', { class: 'hint' }, `В базе ${vids.length} роликов и ${chans.length} каналов`))));
-  main.append(imageSearchCard(vids, cm));
-  main.append(out);
+  const allBox = h('div');
+  allBox.append(h('div', { class: 'card' }, h('div', { class: 'grid3' }, ...Object.values(f)),
+    h('div', { class: 'row', style: { marginTop: '10px' } }, h('button', { class: 'btn pri', onclick: run }, 'Найти'), h('button', { class: 'btn', onclick: () => { Object.values(f).forEach((x) => { x.value = x.tagName === 'SELECT' ? x.options[0].value : ''; }); run(); } }, 'Сбросить'), h('span', { class: 'hint' }, `В базе ${vids.length} роликов и ${chans.length} каналов`))),
+    imageSearchCard(vids, cm), out);
+  const growBox = h('div', { style: { display: 'none' } });
+  let growDrawn = false;
+  const tA = h('button', { class: 'on' }, 'Все ролики базы'), tG = h('button', {}, '📈 Растущие за неделю');
+  const show = (g) => {
+    tA.className = g ? '' : 'on'; tG.className = g ? 'on' : '';
+    allBox.style.display = g ? 'none' : ''; growBox.style.display = g ? '' : 'none';
+    if (g && !growDrawn) { growDrawn = true; growBox.append(growingCard(vids, cm)); }
+  };
+  tA.onclick = () => show(false); tG.onclick = () => show(true);
+  main.append(h('div', { class: 'tabs' }, tA, tG), allBox, growBox);
   run();
+  if (sub === 'growing') show(true);
 }
+// «Растущие за неделю»: сколько просмотров ролики базы набрали за 7 дней по замерам
+function growingCard(vids, cm) {
+  const box = h('div');
+  const res = h('div');
+  const q = h('input', { placeholder: 'Слова в названии', style: { width: '200px' } });
+  const fmtS = h('select', { style: { width: '150px' } }, [['', 'любой формат'], ['long', 'длинные'], ['short', 'Shorts']].map(([v, l]) => h('option', { value: v }, l)));
+  const subs = h('input', { type: 'number', placeholder: 'Подписчиков до', style: { width: '150px' } });
+  [q, fmtS, subs].forEach((x) => x.addEventListener('input', () => draw()));
+  const ids = () => vids.filter((v) => Date.now() - (v.seenAt || 0) <= 45 * 864e5).map((v) => v.id).slice(0, 5000);
+  function draw() {
+    let rows = vids.map((v) => ({ v, g: yt.weekGain(v) })).filter((x) => x.g && x.g.gain > 0);
+    const w = q.value.trim().toLowerCase();
+    if (w) rows = rows.filter(({ v }) => v.title.toLowerCase().includes(w));
+    if (fmtS.value) rows = rows.filter(({ v }) => (fmtS.value === 'short' ? v.isShort : !v.isShort));
+    if (subs.value) rows = rows.filter(({ v }) => (cm.get(v.channelId)?.subs ?? Infinity) <= +subs.value);
+    rows.sort((a, b) => b.g.perDay - a.g.perDay);
+    res.innerHTML = '';
+    if (!rows.length) {
+      res.append(h('div', { class: 'card empty' }, 'Пока нечего показать. Рост считается по двум замерам одного ролика с разницей от суток. Нажмите «Обновить просмотры» сегодня и ещё раз завтра — или просто ищите: каждый поиск, радар и слежка делают новый замер.'));
+      return;
+    }
+    const byC = new Map();
+    rows.forEach(({ v, g }) => { const c = byC.get(v.channelId) || { id: v.channelId, title: v.channelTitle, week: 0, n: 0 }; c.week += g.perDay * 7; c.n++; byC.set(v.channelId, c); });
+    const topC = [...byC.values()].sort((a, b) => b.week - a.week).slice(0, 15);
+    const vs = rows.slice(0, 300).map(({ v, g }) => ({ ...v, m: { ...v.m, gain: g.gain, gainDays: g.days, perDay: g.perDay, measured: true } }));
+    res.append(
+      h('div', { class: 'card' }, h('h3', {}, 'Каналы, которые растут быстрее всех'), h('div', { class: 'list' }, topC.map((c) => {
+        const ch = cm.get(c.id);
+        return h('div', { class: 'it' }, h('div', { class: 'grow' }, h('a', { href: ytC(c.id), target: '_blank' }, h('b', {}, c.title)), h('span', { class: 'hint' }, ` · ${ch?.subs != null ? fmt(ch.subs) + ' подп. · ' : ''}по ${c.n} роликам базы`)), h('span', { class: 'b hot' }, '≈ +' + fmt(c.week) + ' за неделю'));
+      }))),
+      h('div', { class: 'card' }, h('h3', {}, `Ролики (${rows.length})`), videoGrid(vs, cm)));
+  }
+  const last = +localStorage.getItem('ns-base-refresh') || 0;
+  const btn = h('button', { class: 'btn pri', onclick: async (e) => {
+    const list = ids();
+    if (!list.length) return toast('База пустая — сначала сделайте поиск', 'err');
+    e.target.disabled = true;
+    const p = progressBox(); box.insertBefore(p, res);
+    try {
+      let n = 0;
+      for (const part of chunk(list, 500)) { n += part.length; p.set(`Обновляю просмотры: ${n} из ${list.length}`); await yt.saveToBase(await yt.videos(part, 0), []); }
+      const map = new Map((await store.all('videos')).map((v) => [v.id, v]));
+      vids.forEach((v) => { const x = map.get(v.id); if (x) { v.snaps = x.snaps; v.views = x.views; v.seenAt = x.seenAt; } });
+      localStorage.setItem('ns-base-refresh', Date.now());
+      draw(); toast('Просмотры обновлены');
+    } catch (er) { toast(er.message, 'err'); } finally { p.remove(); e.target.disabled = false; }
+  } }, `Обновить просмотры (≈ ${fmt(Math.ceil(ids().length / 50))} ед. квоты)`);
+  box.append(h('div', { class: 'card' },
+    h('p', { class: 'hint', style: { marginTop: 0 } }, 'Сколько просмотров ролики из базы набрали за последние 7 дней — по замерам, а не по средней за всю жизнь ролика. Обновление дешёвое: 1 ед. квоты на 50 роликов. Удобно нажимать раз в день.'),
+    h('div', { class: 'row' }, btn, q, fmtS, subs, last ? h('span', { class: 'hint' }, 'обновлено ' + fmtDate(last)) : null)), res);
+  draw();
+  return box;
+}
+
 function guessLangLazy(v) { return v._lang || (v._lang = guessLang(v.title)); }
 
 // Поиск по картинке: средний хэш 16×9 (раскладка светлых/тёмных мест)
