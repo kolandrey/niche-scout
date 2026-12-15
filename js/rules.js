@@ -76,7 +76,9 @@ export function ruleText(variants) {
 }
 
 // Раскладка по категориям: ролик попадает в категорию, если подходит его пара «ролик + канал»
-export function computeCats(videos, chanMap, rules = getRules()) {
+// По умолчанию — только выдача поиска (как у Forge Radar); ролики из каталогов каналов — по желанию.
+export function computeCats(videos, chanMap, rules = getRules(), { withCatalog = false } = {}) {
+  if (!withCatalog) videos = videos.filter((v) => !v.fromCatalog);
   const out = {};
   for (const [cat, variants] of Object.entries(rules)) {
     const vs = videos.filter((v) => matchAny(variants, v, chanMap.get(v.channelId)));

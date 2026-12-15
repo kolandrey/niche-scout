@@ -1,7 +1,7 @@
 // Экран результатов поиска (по образцу Forge Radar): вкладки категорий с условиями, фильтры, сортировки, 6 видов.
 import { h, $, fmt, fmtX, fmtDur, fmtAge, fmtDate, toast, median, sum, translate, guessLang, keywordsFromTitles, rpmFor, fmtMoney, daysSince } from './util.js';
 import { settings } from './store.js';
-import { CATEGORIES, LANGS } from './engine.js';
+import { CATEGORIES, LANGS, DURATION } from './engine.js';
 import { FIELDS, getRules, setRule, DEFAULT_RULES, ruleText, computeCats, matchSet } from './rules.js';
 import { videoGrid, videoTable, addToLibrary, hideChannel, exportResult, toCollection, modal, ytV, ytC } from './app.js';
 
@@ -33,7 +33,7 @@ export function resultsView(result, { initialTab } = {}) {
   const st = {
     tab: initialTab && initialTab !== 'channels' ? initialTab : null, view: initialTab === 'channels' || result.kind === 'mass' ? 'channels' : 'video',
     quick: { subsMax: '', firstDaysMax: '', viralMin: '', durMin: '' }, adv: {}, plus: '', minus: '', countries: '', hideCJK: false,
-    onlyQLang: false, q: null, sort: 'rank', dir: -1, showHidden: false, advOpen: false,
+    onlyQLang: false, q: null, withCatalog: false, sort: 'rank', dir: -1, showHidden: false, advOpen: false,
   };
   const root = h('div');
   let cats;
@@ -73,7 +73,10 @@ export function resultsView(result, { initialTab } = {}) {
   }
 
   function draw() {
-    cats = computeCats(result.videos, chanMap, getRules());
+    // ролики из каталогов — только той же длины, что и в поиске
+    const P = result.params || {};
+    const durOk = (v) => { if (!v.fromCatalog) return true; if (P.type === 'long' && v.isShort) return false; if (P.type === 'shorts' && !v.isShort) return false; const [a, b] = P.custom ? [P.custom[0] * 60, P.custom[1] * 60 || Infinity] : (DURATION[P.duration || 'any'] || [0, Infinity]); return v.duration >= a && v.duration <= b; };
+    cats = computeCats(result.videos.filter(durOk), chanMap, getRules(), { withCatalog: st.withCatalog || result.kind !== 'search' });
     if (st.tab === null) {
       const first = sel.find((id) => cats[id]?.videos.length);
       st.tab = result.kind === 'mass' ? '' : (first || '');
@@ -96,7 +99,7 @@ export function resultsView(result, { initialTab } = {}) {
     const rules = getRules();
     root.append(h('p', { class: 'read' }, h('b', {}, 'Как это читать: '),
       catDef ? catDef.desc : 'Все — вся выдача поиска без отбора.',
-      catDef && result.kind === 'search' ? ' Кроме выдачи проверяем и каталоги найденных каналов — там часто прячутся залёты; такие ролики помечены «из каталога».' : '',
+      catDef && result.kind === 'search' && st.withCatalog ? ' Сейчас учтены и ролики из каталогов найденных каналов (помечены «из каталога»).' : '',
       h('span', { class: 'hint' }, ' Условия: ', catDef ? ruleText(rules[catDef.id]) : 'вся выдача без фильтров', '. '),
       catDef ? h('a', { href: 'javascript:void 0', onclick: () => editRule(catDef) }, 'Изменить условия') : null,
       catDef && settings.get().catRules?.[catDef.id] ? h('span', { class: 'pill warn', style: { marginLeft: '6px' } }, 'свои условия') : null));
@@ -109,6 +112,7 @@ export function resultsView(result, { initialTab } = {}) {
       h('div', { class: 'row', style: { marginTop: '8px' } },
         h('label', {}, h('input', { type: 'checkbox', checked: st.onlyQLang, onchange: (e) => { st.onlyQLang = e.target.checked; draw(); } }), ' Только язык запроса'),
         h('label', {}, h('input', { type: 'checkbox', checked: st.hideCJK, onchange: (e) => { st.hideCJK = e.target.checked; draw(); } }), ' Скрыть иероглифы'),
+        result.kind === 'search' && result.videos.some((v) => v.fromCatalog) ? h('label', { title: 'Кроме выдачи поиска, искать находки среди последних роликов найденных каналов (той же длины). Там часто прячутся залёты, но бывают ролики не по теме.' }, h('input', { type: 'checkbox', checked: st.withCatalog, onchange: (e) => { st.withCatalog = e.target.checked; draw(); } }), ' + каталоги найденных каналов') : null,
         h('button', { class: 'btn sm ghost', onclick: () => { st.advOpen = !st.advOpen; adv.style.display = st.advOpen ? '' : 'none'; } }, 'Ещё фильтры (для опытных) ▾'),
         Object.keys(st.adv).length || st.plus || st.minus || st.countries || Object.values(st.quick).some(Boolean) ? h('button', { class: 'btn sm', onclick: () => { st.adv = {}; st.plus = st.minus = st.countries = ''; st.quick = { subsMax: '', firstDaysMax: '', viralMin: '', durMin: '' }; draw(); } }, 'Сбросить фильтры') : null),
       adv));
