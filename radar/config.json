@@ -1,0 +1,9 @@
+{
+  "note": "Тестовый радар для проверки облачного запуска. Замените своим файлом со страницы «Радары» → «Скачать config.json для облака».",
+  "radars": [
+    { "id": "test-rome", "name": "Тест: Древний Рим", "queries": ["ancient rome"], "langs": ["ru", "en"], "categories": ["newViral", "anomaly", "viral", "gem", "fast", "evergreen"] }
+  ],
+  "signals": [],
+  "tiers": [1000, 10000, 50000],
+  "catRules": {}
+}
