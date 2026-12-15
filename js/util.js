@@ -193,3 +193,12 @@ export function guessLang(t) {
   for (const [k, ws] of Object.entries(cands)) { const sc = score(ws); if (sc > bs) { bs = sc; best = k; } }
   return best;
 }
+
+// Примерный RPM ($ с 1000 просмотров) по языку и теме
+import { RPM_LANG, RPM_TOPIC } from './data.js';
+export function rpmFor(lang, text = '') {
+  const base = RPM_LANG[lang] ?? 2;
+  const mul = (RPM_TOPIC.find(([re]) => re.test(text)) || [null, 1])[1];
+  return Math.round(base * mul * 100) / 100;
+}
+export const fmtMoney = (x) => (x == null ? '—' : '$' + x.toFixed(2).replace('.', ','));

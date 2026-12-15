@@ -198,6 +198,7 @@ async function exportCloudConfig() {
     radars: radars.map((r) => ({ id: r.id, name: r.name, queries: r.queries, langs: r.langs, categories: r.categories })),
     signals: groups.map((g) => ({ id: g.id, name: g.name, rules: g.rules, channels: g.channels.map((c) => ({ id: c.id, title: c.title })) })),
     tiers: settings.get().tiers,
+    catRules: settings.get().catRules || {},
   };
   download('config.json', JSON.stringify(cfg, null, 2), 'application/json');
   const repo = settings.get().ghRepo;

@@ -100,91 +100,8 @@ export async function hideChannel(id, title) {
   toast('Канал скрыт во всех поисках: ' + title);
 }
 
-// ---------- вид результатов (общий для поиска, конкурентов, массового анализа, радаров, базы) ----------
-export function resultsView(result, { initialTab } = {}) {
-  const chanMap = new Map(result.channels.map((c) => [c.id, c]));
-  const vmap = new Map(result.videos.map((v) => [v.id, v]));
-  const cats = result.cats || {};
-  const selected = result.params?.categories?.length ? result.params.categories : CATEGORIES.map((c) => c.id);
-  const tabs = [
-    ...CATEGORIES.filter((c) => selected.includes(c.id) || (cats[c.id]?.videos.length || cats[c.id]?.channels.length)).map((c) => ({ id: c.id, name: c.icon + ' ' + c.name, n: c.level === 'channel' ? cats[c.id]?.channels.length : cats[c.id]?.videos.length || 0 })),
-    { id: 'all', name: 'Все ролики', n: result.videos.length },
-    { id: 'channels', name: 'Каналы', n: result.channels.length },
-  ];
-  let tab = initialTab || tabs.find((t) => t.n > 0 && t.id !== 'all' && t.id !== 'channels')?.id || (result.kind === 'mass' ? 'channels' : 'all');
-  const st = { q: '', maxSubs: '', minOut: '', minViral: '', fmt: 'any', sort: 'auto', view: 'cards', lang: '' };
-  const root = h('div');
-  const tabsEl = h('div', { class: 'tabs' });
-  const filt = h('div', { class: 'row', style: { marginBottom: '12px' } });
-  const body = h('div');
-  const tiers = settings.get().tiers;
-
-  const mk = (k, el) => { el.addEventListener('input', () => { st[k] = el.value; draw(); }); return el; };
-  filt.append(
-    mk('q', h('input', { placeholder: 'Слова в названии', style: { width: '180px' } })),
-    mk('maxSubs', h('select', { style: { width: '150px' } }, h('option', { value: '' }, 'Любые подписчики'), tiers.map((t) => h('option', { value: t }, 'до ' + fmt(t))))),
-    mk('minOut', h('input', { type: 'number', placeholder: 'Залёт от ×', style: { width: '110px' } })),
-    mk('minViral', h('input', { type: 'number', placeholder: 'Виральность от ×', style: { width: '140px' } })),
-    mk('fmt', h('select', { style: { width: '130px' } }, h('option', { value: 'any' }, 'Любой формат'), h('option', { value: 'long' }, 'Длинные'), h('option', { value: 'short' }, 'Shorts'))),
-    mk('sort', h('select', { style: { width: '170px' } }, ...[['auto', 'По категории'], ['views', 'Больше просмотров'], ['outlier', 'Залёт'], ['viral', 'Виральность'], ['perDay', 'В день'], ['new', 'Новые']].map(([v, l]) => h('option', { value: v }, l)))),
-    mk('view', h('select', { style: { width: '120px' } }, h('option', { value: 'cards' }, 'Карточки'), h('option', { value: 'table' }, 'Таблица'))),
-    h('span', { style: { flex: 1 } }),
-    h('button', { class: 'btn sm', onclick: () => exportResult(result, 'csv') }, 'CSV'),
-    h('button', { class: 'btn sm', onclick: () => exportResult(result, 'html') }, 'HTML'),
-    h('button', { class: 'btn sm', onclick: () => toCollection(result) }, 'В подборку'),
-  );
-
-  function listVideos() {
-    let ids;
-    if (tab === 'all') ids = result.videos.map((v) => v.id);
-    else ids = cats[tab]?.videos || [];
-    let vs = ids.map((id) => vmap.get(id)).filter(Boolean);
-    const q = st.q.trim().toLowerCase();
-    if (q) vs = vs.filter((v) => v.title.toLowerCase().includes(q) || (v.channelTitle || '').toLowerCase().includes(q));
-    if (st.maxSubs) vs = vs.filter((v) => (chanMap.get(v.channelId)?.subs ?? Infinity) <= +st.maxSubs);
-    if (st.minOut) vs = vs.filter((v) => (v.m?.outlier || 0) >= +st.minOut);
-    if (st.minViral) vs = vs.filter((v) => (v.m?.viral || 0) >= +st.minViral);
-    if (st.fmt === 'long') vs = vs.filter((v) => !v.isShort); else if (st.fmt === 'short') vs = vs.filter((v) => v.isShort);
-    const S = { views: (v) => v.views, outlier: (v) => v.m?.outlier || 0, viral: (v) => v.m?.viral || 0, perDay: (v) => v.m?.perDay || 0, new: (v) => +new Date(v.publishedAt) };
-    if (S[st.sort]) vs = vs.slice().sort((a, b) => S[st.sort](b) - S[st.sort](a));
-    else if (tab === 'all') vs = vs.slice().sort((a, b) => (b.m?.outlier || 0) - (a.m?.outlier || 0));
-    return vs;
-  }
-  function listChannels() {
-    let cs = tab === 'channels' ? result.channels : (cats[tab]?.channels || []).map((id) => chanMap.get(id)).filter(Boolean);
-    const q = st.q.trim().toLowerCase();
-    if (q) cs = cs.filter((c) => c.title.toLowerCase().includes(q));
-    if (st.maxSubs) cs = cs.filter((c) => (c.subs ?? Infinity) <= +st.maxSubs);
-    if (st.sort === 'new') cs = cs.slice().sort((a, b) => (a.ageDays ?? 1e9) - (b.ageDays ?? 1e9));
-    else if (st.sort === 'views') cs = cs.slice().sort((a, b) => b.views - a.views);
-    else if (tab === 'channels') cs = cs.slice().sort((a, b) => (b.views / Math.max(100, b.subs || 100)) - (a.views / Math.max(100, a.subs || 100)));
-    return cs;
-  }
-
-  function draw() {
-    tabsEl.innerHTML = '';
-    for (const t of tabs) tabsEl.append(h('button', { class: t.id === tab ? 'on' : '', onclick: () => { tab = t.id; draw(); } }, t.name, h('span', { class: 'n' }, t.n)));
-    body.innerHTML = '';
-    const catDef = CATEGORIES.find((c) => c.id === tab);
-    if (catDef) body.append(h('p', { class: 'hint', style: { marginTop: 0 } }, catDef.desc));
-    const showChannels = tab === 'channels' || catDef?.level === 'channel' || (catDef?.level === 'both' && (cats[tab]?.channels.length));
-    if (showChannels) {
-      const cs = listChannels();
-      if (catDef?.level === 'both') body.append(h('h3', {}, 'Молодые каналы с ростом'));
-      body.append(cs.length ? channelGrid(cs, result) : h('div', { class: 'empty' }, 'Каналов по этому условию не нашлось.'));
-      if (catDef && catDef.level !== 'channel') body.append(h('h3', { style: { marginTop: '18px' } }, 'Ролики'));
-    }
-    if (tab !== 'channels') {
-      const vs = listVideos();
-      if (catDef?.level === 'channel' && vs.length) body.append(h('h3', { style: { marginTop: '18px' } }, 'Лучшие ролики этих каналов'));
-      if (vs.length) body.append(st.view === 'table' ? videoTable(vs, chanMap) : videoGrid(vs, chanMap));
-      else if (!showChannels) body.append(h('div', { class: 'empty' }, 'Ничего не нашлось. Попробуйте другие слова, период «Любой» или глубину «Глубоко».'));
-    }
-  }
-  root.append(tabsEl, filt, body);
-  draw();
-  return root;
-}
+// ---------- вид результатов — в results.js ----------
+export { resultsView } from './results.js';
 
 export function videoBadges(v, c) {
   const m = v.m || {};
@@ -196,6 +113,7 @@ export function videoBadges(v, c) {
   out.push(h('span', { class: 'b' }, fmtAge(m.age ?? (Date.now() - new Date(v.publishedAt)) / 864e5)));
   if (c?.subs != null) out.push(h('span', { class: 'b' }, fmt(c.subs) + ' подп.'));
   if (c?.ageDays != null && c.ageDays < 400) out.push(h('span', { class: 'b acc' }, 'канал ' + fmtAge(c.ageDays)));
+  if (v.fromCatalog) out.push(h('span', { class: 'b', title: 'Ролик не из выдачи поиска, а из каталога найденного канала' }, 'из каталога'));
   return out;
 }
 

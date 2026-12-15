@@ -36,3 +36,17 @@ export const DEFAULT_TOPIC_KEYS = {
   'Геополитика': ['geopolitics', 'cold war', 'empires'],
   'AI-анимация': ['ai animation', 'ai cartoon story', 'ai history animation'],
 };
+
+// Примерный доход автора с 1000 просмотров (RPM, $) по языку зрителей — грубые средние по открытым отчётам авторов.
+// Для России реклама YouTube почти не монетизируется — отсюда низкая цифра.
+export const RPM_LANG = { en: 5.5, de: 6, fr: 3.5, nl: 4.5, it: 3, es: 1.8, pt: 1.5, pl: 1.6, ru: 0.45, uk: 0.6, ja: 3, ko: 2.5, ar: 1.2, hi: 0.5, tr: 0.8, id: 0.7, vi: 0.5, th: 1, zh: 2 };
+// Множители темы (по словам в названии)
+export const RPM_TOPIC = [
+  [/crypto|bitcoin|invest|stock|finance|money|крипт|биткоин|инвест|акци|финанс|деньг/i, 2.5],
+  [/tech|software|ai tool|laptop|phone|smartphone|технолог|смартфон|ноутбук/i, 1.6],
+  [/business|marketing|career|бизнес|маркетинг|карьер/i, 1.8],
+  [/history|documentary|science|psycholog|истори|документ|наук|психолог/i, 1.2],
+  [/kids|cartoon|nursery|детск|мультик|для детей/i, 0.5],
+  [/minecraft|fortnite|roblox|gameplay|игр[аы]|прохождени/i, 0.7],
+  [/sleep|asmr|для сна|асмр/i, 0.9],
+];

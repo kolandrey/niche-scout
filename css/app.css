@@ -95,3 +95,26 @@ ul.concl{margin:0;padding-left:18px}ul.concl li{margin:6px 0}
 details>summary{cursor:pointer;font-weight:600}
 .menu-btn{display:none}
 @media (max-width:900px){.layout{grid-template-columns:1fr}nav.side{position:fixed;z-index:40;left:-260px;width:250px;transition:left .2s}nav.side.open{left:0}.menu-btn{display:inline-flex;margin-bottom:10px}.cats,.grid3,.grid2,.board{grid-template-columns:1fr}main{padding:16px}}
+
+/* результаты в стиле «вкладки-карточки» */
+.tcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px;margin-bottom:10px}
+.tcard{border:1px solid var(--line);border-radius:10px;padding:9px 11px;cursor:pointer;background:var(--panel);display:flex;flex-direction:column;gap:2px}
+.tcard b{font-size:13.5px}.tcard small{color:var(--muted);font-size:11.5px;line-height:1.3}.tcard .cnt{color:var(--text);font-weight:600;margin-top:3px}
+.tcard.on{border-color:var(--acc);background:var(--acc2)}.tcard.zero{opacity:.6}
+p.read{background:var(--panel2);border-radius:10px;padding:10px 12px;margin:0 0 10px;font-size:13.5px;line-height:1.45}
+.filt{padding:12px}.filt h4{margin:12px 0 6px;font-size:13px}
+.grid4{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.qf small{display:block;color:var(--muted);font-size:11.5px;margin-bottom:3px}
+.qchip{display:inline-flex;gap:4px;align-items:baseline;border:1px solid var(--line);border-radius:999px;padding:3px 10px;font-size:12.5px;background:var(--panel)}
+.qchip small{color:var(--muted)}.qchip.click{cursor:pointer}.qchip.on{border-color:var(--acc);background:var(--acc2)}
+.sorts{gap:5px}.chip.sm{padding:3px 9px;font-size:12px}
+.vgrid.wide{grid-template-columns:repeat(auto-fill,minmax(320px,1fr))}
+.thumbs3{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}.thumbs3 a{color:inherit;font-size:11.5px;line-height:1.25;overflow:hidden}
+.thumbs3 img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:6px;display:block;margin-bottom:3px}
+.thumbs3 small{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.thumbwall{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px}
+.thumbwall a{position:relative;display:block}.thumbwall img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:8px;display:block}
+.thumbwall span{position:absolute;left:6px;bottom:6px;background:rgba(0,0,0,.72);color:#fff;font-size:11.5px;padding:1px 6px;border-radius:5px}
+.pill.acc{background:var(--acc2);color:var(--acc)}
+.vcard .tr{font-size:12px;margin-top:2px}
+@media (max-width:900px){.grid4{grid-template-columns:1fr 1fr}}

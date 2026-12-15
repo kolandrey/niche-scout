@@ -66,6 +66,34 @@ async function tg(text) {
   await fetch(`https://api.telegram.org/bot${TG_TOKEN}/sendMessage`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chat_id: TG_CHAT, text: text.slice(0, 4000), parse_mode: 'HTML', disable_web_page_preview: true }) }).catch(() => {});
 }
 
+// Условия категорий — те же, что на сайте (js/rules.js); свои условия приходят в config.json → catRules
+const DEFAULT_RULES = {
+  newViral: [{ firstDaysMax: 182, chVideosMax: 30, viewsMin: 20000, viralMin: 10 }, { firstDaysMax: 61, viewsMin: 10000, viralMin: 100 }],
+  anomaly: [{ durMin: 20, chViewsMin: 1000000, chVideosMax: 50 }],
+  viral: [{ viralMin: 3 }],
+  gem: [{ outlierMin: 3, viewsMin: 10000, subsMax: 100000 }],
+  fast: [{ ageDaysMax: 14, perHourMin: 50, viewsMin: 5000 }, { firstDaysMax: 365, accelMin: 3, viewsMin: 5000 }],
+  evergreen: [{ ageDaysMin: 360, perDayMin: 240 }],
+};
+const CAT_NAME = { newViral: 'новый вирусный', anomaly: 'аномалия', viral: 'виральность', gem: 'жемчужина', fast: 'быстрый рост', evergreen: 'вечнозелёное' };
+function fieldVal(k, v, c, m) {
+  switch (k) {
+    case 'dur': return v.duration / 60; case 'ageDays': return m.ageDays; case 'ageHours': return m.ageDays * 24; case 'views': return v.views;
+    case 'perDay': return m.perDay; case 'perHour': return m.perHour; case 'viral': return m.viral; case 'outlier': return m.outlier;
+    case 'subs': return c.subs; case 'chVideos': return c.videoCount; case 'chViews': return c.views; case 'firstDays': return c.firstDays;
+    case 'avg': return c.videoCount ? c.views / c.videoCount : undefined; case 'accel': return c.accel;
+  }
+}
+function matchSet(set, v, c, m) {
+  for (const [k, lim] of Object.entries(set)) {
+    if (lim === '' || lim == null) continue;
+    const x = fieldVal(k.slice(0, -3), v, c, m);
+    if (x == null || isNaN(x)) return false;
+    if (k.endsWith('Min') ? x < lim : x > lim) return false;
+  }
+  return true;
+}
+
 async function runRadar(r) {
   const st = state.radars[r.id] || (state.radars[r.id] = { seen: [] });
   const seen = new Set(st.seen);
@@ -82,23 +110,26 @@ async function runRadar(r) {
   const chans = await channels(cids);
   const found = [];
   const foundV = [];
-  const gemMax = Math.max(...(cfg.tiers || [50000]));
+  const rules = { ...DEFAULT_RULES, ...(cfg.catRules || {}) };
   for (const c of chans) {
     const up = await videos(await uploads(c.uploads));
     const long = up.filter((v) => !v.isShort);
     const med = median((long.length >= 3 ? long : up).map((v) => v.views)) || 1;
     const complete = c.videoCount <= up.length;
     const age = complete && up.length ? days(up[up.length - 1].publishedAt) : 9999;
-    const vps = c.subs ? c.views / Math.max(100, c.subs) : 0;
+    const half = Math.floor(long.length / 2);
+    const growth = long.length >= 6 ? (median(long.slice(0, half).map((v) => v.views)) || 0) / Math.max(1, median(long.slice(half).map((v) => v.views)) || 1) : null;
+    const ch = { ...c, firstDays: age < 9000 ? age : undefined, accel: growth };
     const why = [];
-    if (r.categories.includes('newViral') && age <= 190 && c.views >= 20000 && vps >= 20) why.push('новый вирусный');
-    if (r.categories.includes('anomaly') && c.videoCount <= 20 && c.views >= 200000) why.push('аномалия');
     const mine = vids.filter((v) => v.channelId === c.id);
     for (const v of mine) {
-      const out = v.views / Math.max(50, med), vir = c.subs ? v.views / Math.max(100, c.subs) : 0;
-      if (r.categories.includes('gem') && c.subs != null && c.subs <= gemMax && out >= 5 && v.views >= 5000) { why.push(`жемчужина ×${out.toFixed(0)}`); foundV.push({ ...v, m: { outlier: out, viral: vir } }); }
-      else if (r.categories.includes('viral') && vir >= 5 && v.views >= 10000) { why.push(`виральность ×${vir.toFixed(0)}`); foundV.push({ ...v, m: { outlier: out, viral: vir } }); }
-      else if (r.categories.includes('fast') && days(v.publishedAt) <= 7 && v.views / Math.max(1, days(v.publishedAt)) >= 1000) { why.push('быстрый рост'); foundV.push({ ...v, m: { outlier: out, viral: vir } }); }
+      const ad = Math.max(1 / 24, days(v.publishedAt));
+      const m = { outlier: v.views / Math.max(50, med), viral: c.subs ? v.views / Math.max(1, c.subs) : undefined, ageDays: ad, perDay: v.views / ad, perHour: v.views / (ad * 24) };
+      let hit = false;
+      for (const cat of r.categories) {
+        if (rules[cat] && rules[cat].some((set) => matchSet(set, v, ch, m))) { why.push(CAT_NAME[cat] || cat); hit = true; }
+      }
+      if (hit) foundV.push({ ...v, m });
     }
     if (why.length) found.push({ ...c, ageDays: age, why: [...new Set(why)].join(', ') });
   }

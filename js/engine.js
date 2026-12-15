@@ -2,6 +2,7 @@
 import * as yt from './yt.js';
 import { quota, settings, store } from './store.js';
 import { daysSince, median, quantile, uniq, translate, keywordsFromTitles, parseRef, uid, sum } from './util.js';
+import { computeCats } from './rules.js';
 
 export const LANGS = [
   ['ru', 'Русский'], ['en', 'English'], ['es', 'Español'], ['pt', 'Português (BR)'], ['fr', 'Français'], ['de', 'Deutsch'],
@@ -11,21 +12,22 @@ export const LANGS = [
 export const REGION = { en: 'US', ru: 'RU', es: 'MX', pt: 'BR', fr: 'FR', de: 'DE', it: 'IT', nl: 'NL', pl: 'PL', uk: 'UA', ja: 'JP', ko: 'KR', ar: 'SA', hi: 'IN', tr: 'TR', id: 'ID', vi: 'VN', th: 'TH', zh: 'TW' };
 
 export const CATEGORIES = [
-  { id: 'newViral', name: 'Новые вирусные каналы', icon: '🚀', level: 'channel',
-    desc: 'Канал начал выкладывать ролики недавно (до полугода от первого ролика), а просмотров уже в десятки раз больше, чем подписчиков.' },
-  { id: 'anomaly', name: 'Аномалии', icon: '⚡', level: 'channel',
-    desc: 'У канала мало роликов, но уже много просмотров: тема «выстрелила» без долгой истории канала.' },
-  { id: 'viral', name: 'Виральность', icon: '📡', level: 'video',
-    desc: 'Ролик набрал намного больше, чем у канала подписчиков: YouTube показывает его далеко за пределами своей аудитории.' },
-  { id: 'gem', name: 'Скрытые жемчужины', icon: '💎', level: 'video',
-    desc: 'Небольшой канал, у которого ролик набрал во много раз больше, чем обычно набирают его ролики.' },
-  { id: 'fast', name: 'Быстрый рост', icon: '📈', level: 'both',
-    desc: 'Свежие ролики, которые набирают просмотры прямо сейчас, и молодые каналы, у которых новые ролики набирают в разы больше прежних.' },
-  { id: 'evergreen', name: 'Вечнозелёные', icon: '🌲', level: 'video',
-    desc: 'Старые ролики (от года), которые до сих пор стабильно набирают каждый день. Лучше искать с периодом «Любой».' },
+  { id: 'newViral', name: 'Новые вирусные каналы', icon: '🚀', level: 'channel', short: 'канал начал выкладывать ролики недавно',
+    desc: 'Новые вирусные каналы — канал начал выкладывать ролики недавно (от пары недель до полугода), а их уже смотрят в десятки и сотни раз больше, чем у него подписчиков. Важна дата первого ролика, а не дата регистрации.' },
+  { id: 'anomaly', name: 'Аномалии', icon: '⚡', level: 'channel', short: 'канал, у которого мало видео, но уже много просмотров',
+    desc: 'Аномалия — канал, у которого мало видео, но уже много просмотров: тема «выстрелила» без долгой истории канала.' },
+  { id: 'viral', name: 'Виральность', icon: '📡', level: 'video', short: 'видео, которое YouTube показывает далеко за пределами подписчиков',
+    desc: 'Виральность — видео, которое YouTube показывает далеко за пределами подписчиков канала: признак спроса на тему.' },
+  { id: 'gem', name: 'Скрытые жемчужины', icon: '💎', level: 'video', short: 'видео, набравшее намного больше обычного для канала',
+    desc: 'Скрытая жемчужина — видео, набравшее намного больше обычного для своего канала; канал при этом небольшой.' },
+  { id: 'fast', name: 'Быстрый рост', icon: '📈', level: 'video', short: 'свежие ролики набирают прямо сейчас; молодые каналы ускоряются',
+    desc: 'Быстрый рост — свежие ролики, которые набирают просмотры прямо сейчас, и молодые каналы, чьи новые ролики набирают в разы больше прежних.' },
+  { id: 'evergreen', name: 'Вечнозелёные', icon: '🌲', level: 'video', short: 'старое видео, которое до сих пор смотрят каждый день',
+    desc: 'Вечнозелёное — старое видео, которое до сих пор стабильно смотрят каждый день. Даты у YouTube в API точные, но просмотры в день — среднее за жизнь ролика, если у нас нет двух замеров. Ищите с периодом «Любой».' },
 ];
 
-export const DEPTH = { fast: { pages: 1, chans: 40, up: 50 }, normal: { pages: 2, chans: 120, up: 50 }, deep: { pages: 4, chans: 250, up: 100 } };
+// Страниц выдачи на запрос — как у Forge Radar: быстро 1, обычно 3, глубоко 5
+export const DEPTH = { fast: { pages: 1, chans: 40, up: 50 }, normal: { pages: 3, chans: 120, up: 50 }, deep: { pages: 5, chans: 250, up: 100 } };
 export const PERIOD = { any: null, day: 1, week: 7, month: 30, year: 365 };
 export const DURATION = { any: [0, Infinity], lt4: [0, 240], '4-8': [240, 480], '8-20': [480, 1200], '20-40': [1200, 2400], gt20: [1200, Infinity], gt40: [2400, Infinity] };
 const API_DUR = { lt4: 'short', '4-8': 'medium', '8-20': 'medium', '20-40': 'long', gt20: 'long', gt40: 'long' };
@@ -80,6 +82,7 @@ export function videoMetrics(v, c) {
   return {
     age,
     perDay: vel.perDay,
+    perHour: v.views / Math.max(1, age * 24),
     measured: vel.measured,
     viral: c?.subs ? v.views / Math.max(100, c.subs) : null,
     outlier: c?.medianViews ? v.views / Math.max(50, c.medianViews) : null,
@@ -87,39 +90,8 @@ export function videoMetrics(v, c) {
   };
 }
 
-// Распределение по категориям
-export function categorize(videos, chanMap, { tierMax } = {}) {
-  const gemSubs = tierMax || Math.max(...(settings.get().tiers || [50000]));
-  const out = Object.fromEntries(CATEGORIES.map((c) => [c.id, { videos: [], channels: [] }]));
-  const pdAll = videos.map((v) => v.m.perDay);
-  const fastCut = Math.max(300, quantile(pdAll, 0.75) || 0);
-
-  for (const v of videos) {
-    const m = v.m, c = chanMap.get(v.channelId);
-    if (m.viral != null && m.viral >= 5 && v.views >= 10000) out.viral.videos.push(v);
-    if (c && c.subs != null && c.subs <= gemSubs && m.outlier != null && m.outlier >= 5 && v.views >= 5000) out.gem.videos.push(v);
-    if (m.age <= 30 && m.perDay >= fastCut && v.views >= 3000) out.fast.videos.push(v);
-    if (m.age >= 365 && m.perDay >= 200) out.evergreen.videos.push(v);
-  }
-  for (const c of chanMap.values()) {
-    if (!c.enriched) continue;
-    const vps = c.subs ? c.views / Math.max(100, c.subs) : null;
-    if (c.ageDays <= 190 && c.views >= 20000 && ((vps != null && vps >= 20) || (c.best && c.subs && c.best.views / Math.max(100, c.subs) >= 30))) out.newViral.channels.push(c);
-    if (c.videoCount > 0 && c.videoCount <= 20 && (c.views >= 200000 || c.views / c.videoCount >= 25000)) out.anomaly.channels.push(c);
-    if (c.ageDays <= 365 && c.growth != null && c.growth >= 3 && c.recentMedian >= 2000) out.fast.channels.push(c);
-  }
-  // ролики-представители для «канальных» категорий
-  const byChan = new Map();
-  for (const v of videos) { if (!byChan.has(v.channelId)) byChan.set(v.channelId, []); byChan.get(v.channelId).push(v); }
-  for (const id of ['newViral', 'anomaly']) {
-    out[id].videos = out[id].channels.flatMap((c) => (byChan.get(c.id) || []).sort((a, b) => b.views - a.views).slice(0, 3));
-  }
-  for (const k of Object.keys(out)) {
-    out[k].channels.sort((a, b) => (b.views / Math.max(100, b.subs || 100)) - (a.views / Math.max(100, a.subs || 100)));
-    out[k].videos.sort((a, b) => (k === 'gem' ? b.m.outlier - a.m.outlier : k === 'viral' ? b.m.viral - a.m.viral : b.m.perDay - a.m.perDay));
-  }
-  return out;
-}
+// Распределение по категориям — по условиям из rules.js (их можно менять в результатах)
+export function categorize(videos, chanMap) { return computeCats(videos, chanMap); }
 
 // Собираем подзапросы: строки × языки (с переводом)
 export async function buildSubqueries(lines, langs, doTranslate, onProgress) {
@@ -157,12 +129,12 @@ export async function runSearch(opts, onProgress = () => {}) {
       }
     } else if (raw.trim()) lines.push(raw.trim());
   }
-  const subs = await buildSubqueries(uniq(lines), opts.langs, opts.translate, onProgress);
+  const subs = opts.subqueries?.length ? opts.subqueries : await buildSubqueries(uniq(lines), opts.langs, opts.translate, onProgress);
   const after = PERIOD[opts.period] ? new Date(Date.now() - PERIOD[opts.period] * 864e5).toISOString() : null;
   const [dmin, dmax] = opts.custom ? [opts.custom[0] * 60, opts.custom[1] * 60 || Infinity] : DURATION[opts.duration || 'any'];
 
   const vidIds = new Set();
-  const hits = new Map();
+  const hits = new Map(), rank = new Map();
   let n = 0;
   for (const s of subs) {
     let token;
@@ -174,7 +146,7 @@ export async function runSearch(opts, onProgress = () => {}) {
         q, order: opts.order || 'relevance', publishedAfter: after, lang: s.lang, region: opts.region ? REGION[s.lang] : null, pageToken: token,
         videoDuration: opts.type === 'shorts' ? 'short' : (opts.custom ? null : API_DUR[opts.duration]),
       });
-      r.ids.forEach((id) => { vidIds.add(id); hits.set(id, s); });
+      r.ids.forEach((id) => { if (!vidIds.has(id)) rank.set(id, rank.size); vidIds.add(id); if (!hits.has(id)) hits.set(id, s); });
       token = r.next;
       if (!token) break;
     }
@@ -185,9 +157,9 @@ export async function runSearch(opts, onProgress = () => {}) {
   if (opts.type === 'shorts') vids = vids.filter((v) => v.isShort);
   else if (opts.type === 'long') vids = vids.filter((v) => !v.isShort);
   vids = vids.filter((v) => v.duration >= dmin && v.duration <= dmax);
-  vids.forEach((v) => { v.q = hits.get(v.id)?.src; v.qLang = hits.get(v.id)?.lang; });
+  vids.forEach((v) => { const hq = hits.get(v.id); v.q = hq?.q; v.qSrc = hq?.src; v.qLang = hq?.lang; v.rank = rank.get(v.id); });
 
-  return finishResult({ kind: 'search', title: opts.lines.join(', ').slice(0, 80), params: opts, vids, seedChannels, d, t0, onProgress, subsCount: subs.length });
+  return finishResult({ kind: 'search', title: opts.lines.join(', ').slice(0, 80), params: { ...opts, subqueries: subs }, vids, seedChannels, d, t0, onProgress, subsCount: subs.length });
 }
 
 async function finishResult({ kind, title, params, vids, seedChannels = [], extraChannelIds = [], d, t0, onProgress, subsCount = 0, catalogVids = true }) {
@@ -216,7 +188,7 @@ async function finishResult({ kind, title, params, vids, seedChannels = [], extr
     units: quota.used() - t0, subsCount,
     videos: vids.map(({ snaps, ...v }) => v),
     channels: chans,
-    cats: Object.fromEntries(Object.entries(cats).map(([k, v]) => [k, { videos: v.videos.map((x) => x.id), channels: v.channels.map((x) => x.id) }])),
+    cats,
   };
   await store.put('searches', result);
   return result;
@@ -250,15 +222,20 @@ export async function runCompetitors({ input, anySize = true, depth = 'normal', 
     const s = words.filter((w) => myWords.has(w)).length;
     sim.set(v.channelId, (sim.get(v.channelId) || 0) + s);
   });
-  const ranked = [...sim].sort((a, b) => b[1] - a[1]).map(([id]) => id);
+  let ranked = [...sim].sort((a, b) => b[1] - a[1]).map(([id]) => id);
+  let cands = uniq([...featured, ...ranked]);
+  // как у Forge Radar: обычно берём каналы с подписчиками от 0,1 до 5 раз от исходного
+  if (!anySize && me.subs) {
+    onProgress('Отбираю каналы похожего размера');
+    const info = await yt.channels(cands.slice(0, 250));
+    const ok = new Set(info.filter((c) => c.subs != null && c.subs >= me.subs * 0.1 && c.subs <= me.subs * 5).map((c) => c.id));
+    cands = cands.filter((id) => ok.has(id));
+    vids = vids.filter((v) => ok.has(v.channelId));
+  }
   const result = await finishResult({
     kind: 'competitors', title: 'Конкуренты: ' + me.title, params: { input, anySize, depth, langs, keywords: kws, seed: me.id },
-    vids, seedChannels: [me], extraChannelIds: uniq([...featured, ...ranked]).slice(0, d.chans), d, t0, onProgress,
+    vids, seedChannels: [me], extraChannelIds: cands.slice(0, d.chans), d, t0, onProgress,
   });
-  if (!anySize && me.subs) {
-    const lim = me.subs * 10;
-    result.channels = result.channels.filter((c) => c.id === me.id || (c.subs ?? 0) <= lim);
-  }
   result.channels.forEach((c) => { c.similarity = sim.get(c.id) || 0; c.featured = featured.includes(c.id); });
   await store.put('searches', result);
   return result;

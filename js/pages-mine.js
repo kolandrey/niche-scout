@@ -34,7 +34,7 @@ function merge(list, title) {
   }
   const inCats = new Set(Object.values(cats).flatMap((c) => [...c.videos]));
   return {
-    id: 'merged', kind: 'search', title, at: Date.now(), units: 0, params: {},
+    id: 'merged', kind: 'merged', title, at: Date.now(), units: 0, params: {},
     videos: [...vids.values()].filter((v) => inCats.has(v.id) || list.length === 1),
     channels: [...chans.values()],
     cats: Object.fromEntries(Object.entries(cats).map(([k, v]) => [k, { videos: [...v.videos], channels: [...v.channels] }])),
